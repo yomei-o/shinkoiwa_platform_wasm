@@ -35,7 +35,8 @@ if(process.argv[2]==='shot'){
     catch{res.writeHead(404);res.end()}
   }).listen(0,'127.0.0.1')
   await new Promise(r=>server.once('listening',r))
-  const browser=await chromium.launch({headless:true,args:['--use-angle=metal','--enable-gpu','--ignore-gpu-blocklist']})
+  const hs=process.platform==='darwin'&&!process.env.CHROME?(await import('node:fs')).readdirSync(process.env.HOME+'/Library/Caches/ms-playwright').filter(d=>d.startsWith('chromium_headless_shell')).sort().reverse().map(d=>process.env.HOME+'/Library/Caches/ms-playwright/'+d+'/chrome-headless-shell-mac-arm64/chrome-headless-shell')[0]:process.env.CHROME
+  const browser=await chromium.launch({...(hs?{executablePath:hs}:{}),headless:true,args:['--use-angle=metal','--enable-gpu','--ignore-gpu-blocklist']})
   try{
     const page=await browser.newPage({viewport:{width:W,height:H}})
     page.on('console',m=>{if(m.type()!=='warning')console.log('[page]',m.text())})

@@ -249,3 +249,45 @@ Commons のURLは `https://commons.wikimedia.org/wiki/File:<ファイル名>` �
 - 当てはまらなかったもの: 建物の壁の重なり（シーンは元作品の TS が作る）、画角の式（元作品と同じで問題なし）。
 - 残り: 歩いている間は TAA で絵がぼける（ちらつきではない）。向かいのホームの線路側の面が約 3.5mm で重なっていて、歩く間だけ明滅する可能性がある。
 - これらの修正（特に 04b1fb1、9967ff4、eed8a74）は、飛騨古川や御茶ノ水にもまだ入っていない。
+
+## 9. 進み具合（2026-12-23 夕方、会社の Claude）
+
+### できたこと（コミット `e480062`、`25d6127`）
+
+- 土台: 高円寺（tokyo_platform_wasm）の構成と元作品のクレジットを移し、macOS でビルドできるようにした（em++、clang、Playwright の headless shell）。
+- エンジン: レンダラと組み立ては御茶ノ水（ochanomizu_kandagawa_wasm）の一般化版に入れ替えた（高円寺のちらつき修正 04b1fb1・9967ff4・eed8a74 が入った系統。GI プローブ、雲の空、three.js 版、`world/` のデータ駆動）。高円寺の `src/` は駅固有（固定の daylight.bin、歩ける範囲の決め打ち、電車が z 方向に 1 本）だったため。
+- データ: `bake/data.mjs` で 国土地理院 DEM（近く 2m ±640m、遠く 8m ±3000m）、航空写真、OSM（Overpass。混んでいるときは別のミラーに切り替える）、PLATEAU 葛飾区（Indigo Lab の z16 タイル、半径 1500m）。`.cache/` に保存。
+- 座標: `world/frame.ts`。線路は南西→北東（東から北へ約 39.6°）。u = 千葉方向、v = 線路と直角で北向き。「西向き」は実際には南西向き。
+  - 高さ（T.P.）: 地面 −1.2、コンコース −2.2、高架の床 1.75、レール 2.4、ホーム 3.5。
+  - 各停ホーム u −124〜98、快速ホーム u −224〜98（OSM のホームの形から）。階段は u −31〜−17。
+  - 開始位置 `START`（快速ホーム中ほど、u −95、錦糸町方面）。`?view=` は three.js 版の `viewer/main.ts`（photo / aerial / local）。
+- 線路: `world/osm.ts`（総武緩行線・総武本線・越中島支線・新金貨物線の way をつないで 4 線と貨物線）、`world/rail.ts`（低い高架の床・側壁・バラスト・枕木・架線柱）。
+- 駅: `world/station.ts`。島式 2 面、ホームドア（快速: 白い腰高パネルに青帯、各停: スマートホームドアのフレーム）、上屋（柱の赤白帯・橙の足元・非常停止表示・鏡、トラス、青い採光部、白と青の照明）、ベンチ、詰所、自販機（ロゴなし）、エレベーター、発車標、駅名標（JB25 平井/小岩、JO23 錦糸町/市川）、階段とエスカレーターとホーム下のコンコース。
+- 電車: `world/trains.ts`。各停は黄色帯、快速は紺とクリームの帯（ロゴなし）。開始時に 4 番線（快速 15 両）と 2 番線（各停 10 両）に停車中、40 秒後に 3 番線、62 秒後に 1 番線に到着。周期 240 秒。2 本目の快速は 11 両。
+- 太陽: 写真（快速ホーム 3・4 の Commons 写真）に合わせて西南西、高さ 25°（`src/scene.cpp` の setupEra、`bake/gi.mjs`、`viewer/main.ts` の 3 か所）。
+- 確認: `node check.mjs`（WebGL/WebGPU なし）で page error 0、8 スレッド、960x540 で 55〜77ms。three.js 版も表示できる。GitHub Pages（main / docs）を有効にした。
+
+### ビルドの手順（まとめ）
+
+```sh
+cd bake && npm ci && node data.mjs        # データ（すでに assets/data と docs/data にある。取り直すときだけ）
+sh build/web.sh                           # 空・テクスチャ・app.js・three.js 版・WASM
+sh build/native.sh                        # build/native/shot ほか
+cd bake && SKY=clear node bake.mjs ../.cache/scene.bin && cd ..
+build/native/shot .cache/scene.bin docs out.png clear 1280 720        # 開始位置。引数を足すと x y z yaw pitch fov
+cd bake && SKY=clear node gi.mjs && SKY=overcast node gi.mjs && cp ../assets/data/gi_*.bin ../docs/data/
+cd bake && node check.mjs                 # ブラウザ（WASM）の確認
+cd bake && node viewer.mjs shot photo out.png 1280 720   # three.js 版
+H=500 node compare.mjs cmp.png ../ref_web/commons/<写真>.jpg out.png   # 写真と並べる
+```
+
+### 写真と比べて次に直すこと
+
+1. 上屋: 写真は屋根がもっと低く暗く、トラス・横梁・照明の列が密。採光部は中央の細い青い帯で、その下にも梁がある。いまは中央が明るく開きすぎ。
+2. 床: 写真は明るい灰色のアスファルトで、日なたと日陰がはっきり。いまは暗い。
+3. 発車標: 写真は柱から吊った横長の黒い箱（番線数字、行先、オレンジの LED）。いまは小さい。黄色の出口サインがない。
+4. ホームドアの戸袋: 写真はもう少し低く、上に青い帯、線路側に L 字の取っ手。開口部の扉はもっと薄い。
+5. まわりの建物: 北側（右）の商業ビルの看板（一般的な文字だけ）、南側の駅ビル。PLATEAU の高さはあるので、外壁の類型を写真に合わせる。
+6. ホームの端の下の空間（スラブと柱）と、1 番線の外側のコンクリートの壁。
+7. 各停ホームのスマートホームドアは写真がない。オーナーの写真で確認する。
+8. 電車: 快速は E235 系 1000 番台風にもっと寄せる（前面）。N'EX 風の通過列車を入れるかはオーナーに聞く。
