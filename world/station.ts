@@ -1,0 +1,467 @@
+// Shin-Koiwa Station (新小岩駅): two island platforms on the low viaduct, built from the facts in
+// resume.md and the Commons photos (2019-2021):
+//   - the local island (tracks 1 / 2, Sobu local, JB25, 10 cars) and the rapid island (tracks 3 /
+//     4, Sobu rapid, JO23, 15 cars, gently curved: it follows the OSM tracks);
+//   - no footbridge: stairs and an escalator go down to the concourse under the platforms;
+//   - rapid platform doors: white waist-high cabinets and leaves with a blue band, 2.8 m openings
+//     at the doors of a 15-car train; local platform: frame-type "smart" platform doors (2024);
+//   - steel canopies on two rows of pale grey-green columns (red / white bands, orange feet),
+//     a raised strip of blue translucent skylight along the ridge, blue lights among the white;
+//   - mirrors and emergency-stop signs on the columns, blue benches, a white staff room,
+//     hanging departure boards, JR East style station-name boards (white, green band).
+// Everything is laid out in a frame that follows the two tracks of each island (world/common.ts).
+import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { Path } from './path'
+import type { Lines } from './osm'
+import { PLAT, RAIL, DECKY, CONC, EDGE, LOCAL_U, RAPID_U, STAIR_U, toTrack } from './frame'
+import { mat, canvasMat, random, paintPatina, walkedAsphalt, concrete, FONT, floor, stairsZ, block, siding } from '../scene/kit'
+import { put, tube, flush, midFrame, fp, lbox, placeIn, type Acc, type Frame } from './common'
+
+type Island={name:'local'|'rapid',A:Path,B:Path,u0:number,u1:number,doors:'smart'|'panel',cars:number,
+  color:string,code:string,num:string,prev:[string,string],next:[string,string],tracks:[number,number],
+  dest:[string,string]}
+
+// ---- materials
+const M=()=>({
+  asphalt:(()=>{const m=walkedAsphalt('#8d8c88');m.userData.weather=.2;return m})(),
+  coping:concrete('#bdbab2',false),
+  white:mat(0xeeeeea,{rough:.7}),
+  tactile:canvasMat(64,64,(c,w,h)=>{c.fillStyle='#d9b021';c.fillRect(0,0,w,h);c.fillStyle='rgba(255,236,150,.55)';for(let y=4;y<h;y+=8)c.fillRect(0,y,w,2.5);c.fillStyle='rgba(90,70,10,.25)';for(let y=7;y<h;y+=8)c.fillRect(0,y,w,1.2)},{repeat:true,rough:.6}),
+  platFace:concrete('#a39f97',false),
+  under:mat(0x2b2a28,{rough:.95}),
+  column:canvasMat(64,256,(c,w,h)=>{c.fillStyle='#c4d1cd';c.fillRect(0,0,w,h);paintPatina(c,w,h,{stains:.6,streaks:.5,rust:.15,seed:5})},{repeat:true,rough:.55,metal:.15}),
+  // the red / white diagonal band at eye height (as on JR columns)
+  stripes:canvasMat(128,128,(c,w,h)=>{c.fillStyle='#f2f0ea';c.fillRect(0,0,w,h);c.fillStyle='#d23a2c';for(let i=-4;i<8;i++){c.beginPath();c.moveTo(i*32,0);c.lineTo(i*32+16,0);c.lineTo(i*32+16+h,h);c.lineTo(i*32+h,h);c.fill()}},{repeat:true,rough:.5}),
+  orange:mat(0xe08a24,{rough:.55}),
+  steel:mat(0x4b5154,{rough:.55,metal:.35}),
+  steelLight:mat(0xa9aeaa,{rough:.5,metal:.3}),
+  deckUnder:siding('#3e4245',10,{roof:true}),
+  roofTop:mat(0xd9dad6,{rough:.5,metal:.3}),
+  fascia:mat(0xf0f0ec,{rough:.45,metal:.1}),
+  skylight:(()=>{const m=mat(0x2f86cc,{rough:.3,emissive:0x1f78d0,glow:.6});m.side=T.DoubleSide;m.userData.clean=true;return m})(),
+  lamp:(()=>{const m=mat(0xfffdf6,{emissive:0xfff8ec,glow:2.2,rough:.4,lamp:true});m.userData.clean=true;return m})(),
+  blueLamp:(()=>{const m=mat(0x9fd4ff,{emissive:0x3d9cff,glow:2.0,rough:.4,lamp:true});m.userData.clean=true;return m})(),
+  housing:mat(0xd8dad6,{rough:.5,metal:.2}),
+  mirror:mat(0xdfe6ea,{rough:.06,metal:1}),
+  black:mat(0x161718,{rough:.6}),
+  bench:mat(0x2a63b8,{rough:.45}),
+  benchFrame:mat(0x9ea3a3,{rough:.4,metal:.6}),
+  room:(()=>{const m=canvasMat(256,256,(c,w,h)=>{c.fillStyle='#f1f0eb';c.fillRect(0,0,w,h);for(let x=0;x<w;x+=64){c.fillStyle='rgba(0,0,0,.08)';c.fillRect(x,0,2,h)}paintPatina(c,w,h,{stains:.4,streaks:.3,seed:66})},{repeat:true,rough:.6});m.userData.weather=.06;return m})(),
+  // platform doors
+  pdWhite:(()=>{const m=mat(0xeef0ef,{rough:.35,metal:.05});m.userData.clean=true;m.userData.weather=.04;return m})(),
+  pdGrey:mat(0xb9bcbc,{rough:.4,metal:.3}),
+  pdBlue:mat(0x2457b0,{rough:.4}),
+  glass:(()=>{const m=mat(0x2b3438,{rough:.08,metal:.6});m.userData.clean=true;return m})(),
+  alu:mat(0xd2d5d4,{rough:.3,metal:.7}),
+  concFloor:concrete('#c7c3ba',false),
+  tile:canvasMat(256,256,(c,w,h)=>{c.fillStyle='#d8d4ca';c.fillRect(0,0,w,h);for(let i=0;i<=8;i++){c.fillStyle='rgba(80,76,70,.25)';c.fillRect(i*32,0,1.5,h);c.fillRect(0,i*32,w,1.5)}paintPatina(c,w,h,{stains:.4,gum:.3,seed:3})},{repeat:true,rough:.5,indoor:true}),
+  ceiling:mat(0xf2f1ec,{rough:.8,indoor:true}),
+  glassRail:(()=>{const m=mat(0x9fb8bc,{opacity:.35,rough:.1,metal:.3});m.side=T.DoubleSide;return m})(),
+  stairStep:concrete('#9e9a92',false),
+  nosing:mat(0xd4b03a,{rough:.6}),
+  escal:mat(0x3a3d40,{rough:.4,metal:.6}),
+  vend:canvasMat(256,512,(c,w,h)=>{
+    // a generic drinks machine (no brand): white body, rows of bottles behind glass, buttons
+    c.fillStyle='#eceef0';c.fillRect(0,0,w,h);c.fillStyle='#1f6fb8';c.fillRect(0,0,w,40)
+    c.fillStyle='#20262a';c.fillRect(18,56,w-36,250)
+    const r=random(4);for(let row=0;row<4;row++)for(let k=0;k<7;k++){c.fillStyle=['#e64a3b','#f2c230','#3b9b4a','#f4f4f2','#3a73c9','#9a5a2c'][Math.floor(r()*6)];c.fillRect(28+k*29,70+row*60,18,40);c.fillStyle='#d23';c.fillRect(30+k*29,114+row*60,14,4)}
+    c.fillStyle='rgba(255,255,255,.14)';c.fillRect(18,56,(w-36)*.45,250)
+    c.fillStyle='#c9ccd0';c.fillRect(18,320,w-36,90);c.fillStyle='#2b2f33';c.fillRect(40,430,w-80,50)},{rough:.4,glow:.25}),
+})
+type Mats=ReturnType<typeof M>
+
+// ---- ribbons along the island: at each u, two points from the island's frame
+function ribbon(I:Island,u0:number,u1:number,step:number,pts:(f:Frame,u:number)=>[T.Vector3,T.Vector3],tile=2,both:boolean|'down'=true){
+  const n=Math.max(1,Math.ceil((u1-u0)/step))
+  const pos:number[]=[],uv:number[]=[],idx:number[]=[]
+  for(let i=0;i<=n;i++){
+    const u=u0+(u1-u0)*i/n,f=midFrame(I.A,I.B,u),[a,b]=pts(f,u)
+    pos.push(a.x,a.y,a.z,b.x,b.y,b.z)
+    const ab=Math.hypot(b.x-a.x,b.z-a.z)+Math.abs(b.y-a.y)
+    uv.push(u/tile,0,u/tile,ab/tile)
+  }
+  for(let i=0;i<n;i++){const a=i*2,b=a+1,c=a+2,d=a+3;idx.push(a,c,b,b,c,d)}
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  g.setIndex(idx);g.computeVertexNormals()
+  // horizontal ribbons face up; vertical ones get both faces (two sheets, so each side is lit
+  // as itself)
+  const horizontal=Math.abs(pos[4]-pos[1])<1e-3
+  if(horizontal){
+    if((g.attributes.normal.getY(0)<0)!==(both==='down')){for(let k=0;k<idx.length;k+=3){const q=idx[k+1];idx[k+1]=idx[k+2];idx[k+2]=q}g.setIndex(idx);g.computeVertexNormals()}
+    return g
+  }
+  if(!both)return g
+  const r=g.clone(),ri=[...idx];for(let k=0;k<ri.length;k+=3){const q=ri[k+1];ri[k+1]=ri[k+2];ri[k+2]=q}
+  r.setIndex(ri);r.computeVertexNormals()
+  return mergeGeometries([g.toNonIndexed(),r.toNonIndexed()],false)!
+}
+const edgeB=(f:Frame)=>f.half-EDGE     // |b| of the platform edges
+
+// ---- canvases for signs
+function nameBoard(I:Island,facing:1|-1){
+  // facing +1: the board faces south-east (seen from the A side, west on the left)
+  const leftIsWest=facing>0
+  const [pk,pr]=I.prev,[nk,nr]=I.next
+  return canvasMat(1024,320,(c,w,h)=>{
+    c.fillStyle='#fbfbf8';c.fillRect(0,0,w,h)
+    // the station number mark
+    c.fillStyle='#fff';c.strokeStyle=I.color;c.lineWidth=9;c.beginPath();c.roundRect(40,30,96,96,14);c.fill();c.stroke()
+    c.fillStyle='#222';c.font=`700 30px ${FONT}`;c.textAlign='center';c.fillText(I.code,88,72);c.font=`700 40px ${FONT}`;c.fillText(I.num,88,113)
+    c.fillStyle='#1b1b1b';c.font=`700 118px ${FONT}`;c.fillText('しんこいわ',w/2+30,128)
+    c.font=`500 40px ${FONT}`;c.fillText('新小岩',w/2+30,180);c.font=`500 30px ${FONT}`;c.fillText('Shin-Koiwa',w/2+30,214)
+    // the green band with the neighbours
+    c.fillStyle='#1f8a4c';c.fillRect(0,232,w,h-232)
+    c.fillStyle='#fff';c.font=`600 34px ${FONT}`
+    const L=leftIsWest?[pk,pr]:[nk,nr],R=leftIsWest?[nk,nr]:[pk,pr]
+    c.textAlign='left';c.fillText('◀ '+L[0],34,276);c.font=`400 22px ${FONT}`;c.fillText(L[1],66,304)
+    c.font=`600 34px ${FONT}`;c.textAlign='right';c.fillText(R[0]+' ▶',w-34,276);c.font=`400 22px ${FONT}`;c.fillText(R[1],w-66,304)
+    paintPatina(c,w,h,{stains:.15,seed:12})
+  },{rough:.45})
+}
+function departureBoard(I:Island,track:number,dest:string){
+  const lab=I.name==='rapid'?'総武線(快速)':'総武線(各駅停車)'
+  return canvasMat(1024,288,(c,w,h)=>{
+    c.fillStyle='#2b2e31';c.fillRect(0,0,w,h)
+    c.fillStyle='#f4f4f2';c.fillRect(10,10,96,128);c.fillStyle='#222';c.font=`700 92px ${FONT}`;c.textAlign='center';c.fillText(String(track),58,108)
+    c.fillStyle=I.color;c.fillRect(118,18,16,112)
+    c.fillStyle='#f2f2ee';c.textAlign='left';c.font=`700 44px ${FONT}`;c.fillText(lab,150,64)
+    c.font=`500 34px ${FONT}`;c.fillText(dest,150,116)
+    // the LED rows (amber / green dots)
+    c.fillStyle='#0c0d0d';c.fillRect(10,150,w-20,128)
+    c.fillStyle='#ff8c2a';c.font=`700 44px ${FONT}`
+    c.fillText(I.name==='rapid'?'快速':'各停',30,200);c.fillText(I.name==='rapid'?'15両':'10両',170,200)
+    c.fillStyle='#7cd96a';c.fillText(dest.split('・')[0].replace('方面',''),330,200)
+    c.fillStyle='#ff8c2a';c.fillText(I.name==='rapid'?'快速':'各停',30,258);c.fillText(I.name==='rapid'?'11両':'10両',170,258)
+    c.fillStyle='#7cd96a';c.fillText((dest.split('・')[1]??dest).replace('方面',''),330,258)
+    c.fillStyle='rgba(0,0,0,.35)';for(let y=150;y<278;y+=4)c.fillRect(10,y,w-20,1.2)
+  },{rough:.5,glow:.8})
+}
+const stopSign=()=>canvasMat(128,192,(c,w,h)=>{c.fillStyle='#f6f6f2';c.fillRect(0,0,w,h);c.fillStyle='#d32a24';c.fillRect(0,0,w,56)
+  c.fillStyle='#fff';c.font=`700 26px ${FONT}`;c.textAlign='center';c.fillText('非常停止',w/2,38)
+  c.fillStyle='#222';c.font=`600 22px ${FONT}`;c.fillText('ボタン',w/2,90);c.fillText('▼',w/2,128);c.fillStyle='#e8c42a';c.beginPath();c.arc(w/2,166,16,0,7);c.fill()},{rough:.5})
+// a platform-door cabinet face: white with the blue band near the top and a small notice
+const cabinetFace=()=>canvasMat(256,128,(c,w,h)=>{c.fillStyle='#f1f2f1';c.fillRect(0,0,w,h)
+  c.fillStyle='#2457b0';c.fillRect(0,12,w,12);c.fillStyle='rgba(0,0,0,.08)';c.fillRect(0,h-6,w,6)
+  c.fillStyle='#cfd2d2';c.fillRect(w*.72,48,40,26);c.fillStyle='#e9a23a';c.fillRect(w*.72+4,52,12,8)},{rough:.35})
+const leafFace=()=>canvasMat(256,128,(c,w,h)=>{c.fillStyle='#eceeed';c.fillRect(0,0,w,h)
+  c.fillStyle='#2457b0';c.fillRect(0,10,w,9)
+  // the window in the leaf
+  const g=c.createLinearGradient(0,34,0,108);g.addColorStop(0,'#55636a');g.addColorStop(1,'#20282c');c.fillStyle='#b8bcbc';c.fillRect(w*.22-4,30,w*.56+8,84);c.fillStyle=g;c.fillRect(w*.22,34,w*.56,76)
+  c.fillStyle='rgba(255,255,255,.18)';c.fillRect(w*.22,34,w*.2,76)},{rough:.3})
+
+function island(I:Island,m:Mats,acc:Acc,g:T.Group){
+  const {u0,u1}=I
+  const [su0,su1]=STAIR_U
+  const SW=2.35                 // half width of the stairwell (stairs + escalator)
+  const Y=PLAT
+  // ---- the deck: asphalt, with the stairwell left open
+  const full=(f:Frame):[T.Vector3,T.Vector3]=>[fp(f,0,-edgeB(f)+.25,Y),fp(f,0,edgeB(f)-.25,Y)]
+  put(acc,m.asphalt,ribbon(I,u0,su0,2,full,3))
+  put(acc,m.asphalt,ribbon(I,su1,u1,2,full,3))
+  put(acc,m.asphalt,ribbon(I,su0,su1,1,f=>[fp(f,0,-edgeB(f)+.25,Y),fp(f,0,-SW,Y)],3))
+  put(acc,m.asphalt,ribbon(I,su0,su1,1,f=>[fp(f,0,SW,Y),fp(f,0,edgeB(f)-.25,Y)],3))
+  for(const s of [-1,1]){
+    // coping and the white edge line, the yellow tactile strip inside the doors
+    put(acc,m.coping,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y),fp(f,0,s*(edgeB(f)-.25),Y)],1))
+    put(acc,m.white,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.05),Y+.003),fp(f,0,s*(edgeB(f)-.15),Y+.003)],1))
+    put(acc,m.tactile,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.95),Y+.004),fp(f,0,s*(edgeB(f)-1.25),Y+.004)],.3))
+    // the edge face, the lip's underside and the dark recess under the platform
+    put(acc,m.platFace,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y),fp(f,0,s*edgeB(f),Y-.3)],1,true))
+    put(acc,m.under,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y-.3),fp(f,0,s*(edgeB(f)-.6),Y-.3)],1))
+    put(acc,m.under,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.6),Y-.3),fp(f,0,s*(edgeB(f)-.6),DECKY)],1,true))
+  }
+  // fix the faces' winding: the two sides were built the same way; let both be double-sided
+  // ends of the platform
+  for(const [u,dir] of [[u0,-1],[u1,1]] as [number,number][]){
+    const f=midFrame(I.A,I.B,u),w=edgeB(f)*2
+    put(acc,m.platFace,lbox(f,w,Y-DECKY,.3,dir*.15,0,(Y+DECKY)/2))
+    // the end fence
+    for(let b=-edgeB(f)+.2;b<=edgeB(f)-.2;b+=1.2)put(acc,m.steelLight,lbox(f,.05,1.1,.05,dir*-.2,b,Y+.55))
+    for(const h of [.5,1.05])put(acc,m.steelLight,lbox(f,w-.4,.04,.04,dir*-.2,0,Y+h))
+  }
+  const mid=(u0+u1)/2
+  // ---- canopy
+  const cu0=u0+(I.name==='rapid'?10:6),cu1=u1-4
+  const colB=(f:Frame)=>Math.max(2.4,edgeB(f)-1.95)   // the column rows stand just inside the tactile strips
+  const H0=3.75            // eaves girders over the platform
+  const roofY=(f:Frame,b:number)=>{const RW=edgeB(f)+.45;return Y+H0+.35+.45*(1-Math.min(1,Math.abs(b)/RW))}
+  const SK=1.15             // half width of the skylight strip (the blue lantern over the middle)
+  const SKY_H=.55          // the skylight lantern stands this much over the roof at its edge
+  // roof sheets (underside dark corrugated, top light), both slopes
+  for(const s of [-1,1]){
+    const P=(f:Frame,b:number,dy=0)=>fp(f,0,s*b,roofY(f,b)+dy)
+    put(acc,m.deckUnder,ribbon(I,cu0,cu1,3,f=>[P(f,SK),P(f,edgeB(f)+.45)],2))
+    // the top (faces up): built the other way round, lifted a little
+    put(acc,m.roofTop,ribbon(I,cu0,cu1,3,f=>[P(f,edgeB(f)+.45,.12),P(f,SK,.12)],3))
+    // the fascia board along the outer edge
+    put(acc,m.fascia,ribbon(I,cu0,cu1,3,f=>[P(f,edgeB(f)+.45,.18),P(f,edgeB(f)+.45,-.25)],2,true))
+    // the lantern's side glazing
+    put(acc,m.skylight,ribbon(I,cu0,cu1,3,f=>[P(f,SK,0),P(f,SK,SKY_H)],2,true))
+    // lights: long fluorescent rows near the edges (white), and blue ones by the ridge
+    put(acc,m.housing,ribbon(I,cu0+1,cu1-1,3,f=>[fp(f,0,s*(edgeB(f)-.55),Y+H0-.12),fp(f,0,s*(edgeB(f)-.75),Y+H0-.12)],1))
+    put(acc,m.lamp,ribbon(I,cu0+1,cu1-1,3,f=>[fp(f,0,s*(edgeB(f)-.58),Y+H0-.13),fp(f,0,s*(edgeB(f)-.72),Y+H0-.13)],1))
+    put(acc,m.blueLamp,ribbon(I,cu0+3,cu1-3,3,f=>[fp(f,0,s*(SK+.25),Y+H0+.62),fp(f,0,s*(SK+.4),Y+H0+.6)],1))
+  }
+  // the skylight's roof (blue translucent)
+  put(acc,m.skylight,ribbon(I,cu0,cu1,3,f=>[fp(f,0,-SK,roofY(f,SK)+SKY_H),fp(f,0,SK,roofY(f,SK)+SKY_H)],2))
+  put(acc,m.skylight,ribbon(I,cu0,cu1,3,f=>[fp(f,0,-SK,roofY(f,SK)+SKY_H-.01),fp(f,0,SK,roofY(f,SK)+SKY_H-.01)],2,'down'))
+  // the skylight's glazing bars, across every 1.5 m
+  for(let u=cu0+.75;u<cu1;u+=1.5){const f=midFrame(I.A,I.B,u);put(acc,m.steel,tube(fp(f,0,-SK,roofY(f,SK)+SKY_H-.04),fp(f,0,SK,roofY(f,SK)+SKY_H-.04),.025,4))}
+  // columns, frames and girders every 12 m
+  const bay=12
+  const k0=Math.ceil((cu0+2-mid)/bay),k1=Math.floor((cu1-2-mid)/bay)
+  const stop=stopSign()
+  let ci=0
+  for(let k=k0;k<=k1;k++){
+    const u=mid+k*bay
+    if(u>su0-1&&u<su1+1)continue
+    const f=midFrame(I.A,I.B,u),cb=colB(f),RW=edgeB(f)+.45
+    for(const s of [-1,1]){
+      const b=s*cb
+      put(acc,m.column,lbox(f,.3,H0,.3,0,b,Y+H0/2))
+      put(acc,m.stripes,lbox(f,.32,.62,.32,0,b,Y+2.55))
+      put(acc,m.orange,lbox(f,.32,.38,.32,0,b,Y+.55))
+      put(acc,m.steelLight,lbox(f,.5,.12,.5,0,b,Y+.06))
+      block(...rectVU(f,0,b,.3,.3),Y-.5,Y+3)
+      // an emergency-stop sign and (every other column) a convex mirror, facing along the platform
+      if(ci%2===0)put(acc,stop,placeIn(new T.PlaneGeometry(.26,.39),f,.16,b,Y+1.85,0))
+      if(ci%3===1){const d=new T.CylinderGeometry(.28,.28,.05,20);d.rotateX(Math.PI/2);put(acc,m.mirror,placeIn(d,f,-.2,b+s*.05,Y+2.95));put(acc,m.steelLight,lbox(f,.04,.04,.25,-.08,b,Y+2.95))}
+      ci++
+    }
+    // the frame: rafters along the roof's slope, a tie between the columns, struts
+    for(const s of [-1,1]){
+      const a=fp(f,0,s*SK,roofY(f,SK)-.1),b=fp(f,0,s*RW,roofY(f,RW)-.1)
+      put(acc,m.steel,tube(a,b,.11,4))
+      put(acc,m.steel,tube(fp(f,0,s*cb,Y+H0),fp(f,0,s*SK,roofY(f,SK)-.15),.06,4))
+      put(acc,m.steel,tube(fp(f,0,s*cb,Y+H0),fp(f,0,s*(RW-.2),roofY(f,RW-.2)-.15),.06,4))
+      // the lantern's posts
+      put(acc,m.steel,tube(fp(f,0,s*SK,roofY(f,SK)-.1),fp(f,0,s*SK,roofY(f,SK)+SKY_H),.05,4))
+    }
+    put(acc,m.steel,tube(fp(f,0,-cb,Y+H0),fp(f,0,cb,Y+H0),.09,4))
+    put(acc,m.steel,tube(fp(f,0,-SK,roofY(f,SK)+SKY_H),fp(f,0,SK,roofY(f,SK)+SKY_H),.05,4))
+  }
+  // eaves girders over the column rows and purlins under the sheets, the whole canopy length
+  for(const s of [-1,1]){
+    put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,s*colB(f),Y+H0+.1),fp(f,0,s*colB(f),Y+H0-.28)],2,true))
+    for(const t of [.35,.65,.92]){
+      const bb=(f:Frame)=>SK+(edgeB(f)+.45-SK)*t
+      put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,s*bb(f),roofY(f,bb(f))-.02),fp(f,0,s*bb(f),roofY(f,bb(f))-.2)],2,true))
+    }
+  }
+  // ---- platform doors
+  platformDoors(I,m,acc)
+  // ---- the stairs and the escalator down to the concourse
+  stairs(I,m,acc)
+  // ---- furniture: benches, the staff room, vending machines, the elevator
+  const fr=random(I.name.length*7)
+  for(const u of [mid-58,mid+30,mid+54,...(I.name==='rapid'?[mid-112,mid-136]:[])]){
+    if(u<cu0+4||u>cu1-4||(u>su0-6&&u<su1+6))continue
+    const f=midFrame(I.A,I.B,u)
+    // a row of four seats each side of the centre line, backs together
+    for(const s of [-1,1]){
+      for(let k=0;k<4;k++){
+        const a=-1.35+k*.9
+        put(acc,m.bench,lbox(f,.42,.05,.46,a,s*.42,Y+.43))
+        put(acc,m.bench,lbox(f,.06,.42,.46,a,s*.18,Y+.66))
+      }
+      put(acc,m.benchFrame,lbox(f,.05,.42,3.6,0,s*.42,Y+.21))
+      block(...rectVU(f,0,s*.42,.9,3.6),Y-.5,Y+1)
+    }
+    void fr
+  }
+  {
+    // the staff room (a white box on the centre line)
+    const u=I.name==='rapid'?mid-82:mid+18,f=midFrame(I.A,I.B,u)
+    put(acc,m.room,lbox(f,2.4,3.4,5.2,0,0,Y+1.7))
+    put(acc,m.black,lbox(f,.9,2.0,.03,-.0,0,Y+1.0).translate(0,0,0))
+    put(acc,m.steelLight,lbox(f,2.6,.12,5.4,0,0,Y+3.46))
+    block(...rectVU(f,0,0,2.5,5.3),Y-.5,Y+3)
+    // two vending machines by it
+    const v=placeIn(new T.BoxGeometry(.95,1.83,.75),f,4.2,-.6,Y+.92,Math.PI/2)
+    put(acc,m.vend,v)
+    put(acc,m.vend,placeIn(new T.BoxGeometry(.95,1.83,.75),f,5.2,-.6,Y+.92,Math.PI/2))
+    block(...rectVU(f,4.7,-.6,.8,2.0),Y-.5,Y+2)
+  }
+  {
+    // the elevator (2017 / 2018): a glazed shaft east of the stairs
+    const u=su1+7,f=midFrame(I.A,I.B,u)
+    put(acc,m.alu,lbox(f,2.2,3.6,2.4,0,0,Y+1.8))
+    put(acc,m.glass,lbox(f,1.9,2.6,2.42,0,0,Y+1.6))
+    put(acc,m.steelLight,lbox(f,2.4,.25,2.6,0,0,Y+3.7))
+    block(...rectVU(f,0,0,2.3,2.5),Y-.5,Y+3)
+  }
+  // ---- hanging departure boards, one over each side, and the name boards
+  for(const [s,t,dest] of [[-1,I.tracks[0],I.dest[0]],[1,I.tracks[1],I.dest[1]]] as [number,number,string][]){
+    for(const u of [su1+16,su0-22]){
+      const f=midFrame(I.A,I.B,u),b=s*colB(f)
+      const bm=departureBoard(I,t,dest)
+      // the boards face along the platform (both ways)
+      put(acc,m.black,lbox(f,2.5,.72,.12,0,b,Y+2.95))
+      put(acc,bm,placeIn(new T.PlaneGeometry(2.4,.66),f,.065,b,Y+2.95,0))
+      put(acc,bm,placeIn(new T.PlaneGeometry(2.4,.66),f,-.065,b,Y+2.95,Math.PI))
+      for(const c of [-1,1])put(acc,m.steelLight,tube(fp(f,0,b+c,Y+3.28),fp(f,0,b+c,Y+H0),.02,4))
+    }
+    // station-name boards facing each track, under the canopy near the edges
+    const nb=nameBoard(I,(s<0?1:-1) as 1|-1)
+    for(const u of [mid-48,mid+42,...(I.name==='rapid'?[mid-110]:[])]){
+      const f=midFrame(I.A,I.B,u),b=s*(edgeB(f)-1.75)
+      put(acc,m.black,lbox(f,.08,.72,2.0,0,b,Y+2.6))
+      put(acc,nb,placeIn(new T.PlaneGeometry(1.94,.62),f,0,b+s*.045,Y+2.6,s<0?Math.PI/2:-Math.PI/2))
+      for(const a of [-.8,.8])put(acc,m.steelLight,tube(fp(f,a,b,Y+2.95),fp(f,a,b,Y+H0),.02,4))
+    }
+  }
+  // ---- walkways: the deck between the door lines (or the edges), in strips of 4 m
+  const inner=I.doors==='panel'?.75:.7
+  for(let u=u0+.3;u<u1-.3;u+=4){
+    const ua=u,ub=Math.min(u1-.3,u+4)
+    const f=midFrame(I.A,I.B,(ua+ub)/2),e=edgeB(f)-inner
+    const c=toTrack(f.x,f.z)
+    const vAt=(b:number)=>c.v+b*(f.nx*nX()+f.nz*nZ())
+    if(ub>su0&&ua<su1){
+      // beside the stairwell
+      floor(vAt(-e),ua,vAt(-SW-.15),ub,Y);floor(vAt(SW+.15),ua,vAt(e),ub,Y)
+      if(ub>su1)floor(vAt(-SW-.15),Math.max(ua,su1-.85),vAt(SW+.15),ub,Y)
+      if(ua<su0)floor(vAt(-SW-.15),ua,vAt(SW+.15),su0,Y)
+      continue
+    }
+    floor(vAt(-e),ua,vAt(e),ub,Y)
+  }
+  void g;void RAIL
+}
+// the across-direction of the track frame in world terms (for converting b to v)
+import { N } from './frame'
+const nX=()=>N.x,nZ=()=>N.z
+// an obstacle rectangle (v, u) round a point given in an island frame (a along, b across)
+function rectVU(f:Frame,a:number,b:number,wb:number,wa:number):[number,number,number,number]{
+  const p=fp(f,a,b,0),c=toTrack(p.x,p.z)
+  return [c.v-wb/2,c.u-wa/2,c.v+wb/2,c.u+wa/2]
+}
+
+// ---- platform doors at the doors of a stopping train
+function platformDoors(I:Island,m:Mats,acc:Acc){
+  const mid=(I.u0+I.u1)/2,n=I.cars,doors=[-7.0,-2.35,2.35,7.0],OW=2.8
+  const opens:number[]=[]
+  for(let c=0;c<n;c++)for(const d of doors)opens.push(mid+(c-(n-1)/2)*20.5+d)
+  const cab=cabinetFace(),leaf=leafFace()
+  for(const s of [-1,1]){
+    const line=(f:Frame)=>s*(edgeB(f)-.42)
+    // the doors in each opening (closed: two leaves meeting in the middle)
+    for(const u of opens){
+      const f=midFrame(I.A,I.B,u),b=line(f)
+      if(I.doors==='panel'){
+        for(const a of [-.7,.7]){
+          put(acc,m.pdWhite,lbox(f,.05,1.22,1.38,a,b,PLAT+.63))
+          put(acc,leaf,placeIn(new T.PlaneGeometry(1.36,1.2),f,a,b-s*.03,PLAT+.63,s>0?-Math.PI/2:Math.PI/2))
+          put(acc,leaf,placeIn(new T.PlaneGeometry(1.36,1.2),f,a,b+s*.03,PLAT+.63,s>0?Math.PI/2:-Math.PI/2))
+        }
+      }else{
+        // smart doors: light frames with three bars, no panels
+        for(const a of [-.7,.7]){
+          for(const h of [.2,.62,1.04,1.28])put(acc,m.alu,lbox(f,.04,.04,1.34,a,b,PLAT+h))
+          for(const e of [-.66,.66])put(acc,m.alu,lbox(f,.045,1.1,.045,a+e,b,PLAT+.73))
+        }
+      }
+    }
+    // between the openings: cabinets (panel doors) or posts and fixed frames (smart doors)
+    const edges=[I.u0+1.5,...opens.flatMap(u=>[u-OW/2,u+OW/2]),I.u1-1.5]
+    for(let i=0;i+1<edges.length;i+=2){
+      const a0=edges[i],a1=edges[i+1];if(a1-a0<.3)continue
+      if(I.doors==='panel'){
+        // a cabinet at each end of the gap (the leaves' pockets), fixed panels between
+        const cabs:[number,number][]=a1-a0>3.6?[[a0,a0+1.55],[a1-1.55,a1]]:[[a0,a1]]
+        for(const [c0,c1] of cabs){
+          const f=midFrame(I.A,I.B,(c0+c1)/2),b=line(f)
+          put(acc,m.pdWhite,lbox(f,.34,1.3,c1-c0,0,b,PLAT+.65))
+          for(const sd of [-1,1])put(acc,cab,placeIn(new T.PlaneGeometry(c1-c0,1.28),f,0,b+sd*.172,PLAT+.65,sd>0?Math.PI/2:-Math.PI/2))
+          put(acc,m.pdGrey,lbox(f,.36,.03,c1-c0+.02,0,b,PLAT+1.315))
+        }
+        if(a1-a0>3.6){
+          for(let u=a0+1.55;u<a1-1.55-.05;u+=2.2){
+            const ue=Math.min(a1-1.55,u+2.2),f=midFrame(I.A,I.B,(u+ue)/2),b=line(f)
+            put(acc,m.pdWhite,lbox(f,.07,1.2,ue-u-.04,0,b,PLAT+.6))
+            put(acc,m.pdBlue,lbox(f,.075,.06,ue-u-.04,0,b,PLAT+1.12))
+          }
+        }
+      }else{
+        const f0=midFrame(I.A,I.B,a0),f1=midFrame(I.A,I.B,a1)
+        for(const [ff,a] of [[f0,0],[f1,0]] as [Frame,number][])put(acc,m.alu,lbox(ff,.14,1.38,.14,a,line(ff),PLAT+.69))
+        // fixed frames with three bars and a top rail, posts every ~2 m
+        const nseg=Math.max(1,Math.round((a1-a0)/2))
+        for(let k=0;k<nseg;k++){
+          const ua=a0+(a1-a0)*k/nseg,ub=a0+(a1-a0)*(k+1)/nseg,f=midFrame(I.A,I.B,(ua+ub)/2),b=line(f)
+          for(const h of [.25,.7,1.15])put(acc,m.alu,lbox(f,.04,.04,ub-ua,0,b,PLAT+h))
+          put(acc,m.pdGrey,lbox(f,.1,.06,ub-ua,0,b,PLAT+1.36))
+          if(k>0)put(acc,m.alu,lbox(f,.06,1.34,.06,-(ub-ua)/2,b,PLAT+.67))
+        }
+      }
+    }
+  }
+}
+
+// ---- stairs and escalator from the platform down to the concourse, going down toward Tokyo
+function stairs(I:Island,m:Mats,acc:Acc){
+  const [su0,su1]=STAIR_U,SW=2.35
+  const f=midFrame(I.A,I.B,(su0+su1)/2),Lr=su1-su0
+  const drop=PLAT-CONC,nSteps=Math.round(drop/.165),run=Lr-1.6,tread=run/nSteps
+  // the stairs: b from -SW to .8 (the escalator beside them, b .95 .. SW)
+  for(let i=0;i<nSteps;i++){
+    const a=Lr/2-.8-(i+.5)*tread,yTop=PLAT-(i+1)*(drop/nSteps)
+    put(acc,m.stairStep,lbox(f,SW+.8,drop/nSteps,tread,a,(-SW+.8)/2,yTop+drop/nSteps/2))
+    put(acc,m.nosing,lbox(f,SW+.8,.012,.05,a+tread/2-.03,(-SW+.8)/2,yTop+drop/nSteps+.006))
+  }
+  // the landing at the foot (concourse) and the escalator as a sloping band
+  {
+    const a0=Lr/2-.8,a1=a0-run
+    const p0=fp(f,a0,1.6,PLAT),p1=fp(f,a1,1.6,CONC)
+    const e=new T.BoxGeometry(1.25,.4,Math.hypot(run,drop))
+    e.rotateX(Math.atan2(drop,run));const ee=placeIn(e,f,(a0+a1)/2,1.6,(PLAT+CONC)/2)
+    put(acc,m.escal,ee);void p0;void p1
+    // its balustrades (glass) and handrails
+    for(const b of [.95,2.25]){
+      const g=new T.BoxGeometry(.03,.9,Math.hypot(run,drop));g.rotateX(Math.atan2(drop,run));put(acc,m.glassRail,placeIn(g,f,(a0+a1)/2,b,(PLAT+CONC)/2+.6))
+    }
+  }
+  // the well's walls down to the concourse and the glass parapets round the opening
+  for(const s of [-1,1]){
+    put(acc,m.platFace,lbox(f,.2,PLAT-CONC+1.2,Lr,0,s*(SW+.1),(PLAT+CONC)/2-.6))
+    put(acc,m.glassRail,lbox(f,.03,1.0,Lr,0,s*(SW+.05),PLAT+.55))
+    put(acc,m.alu,lbox(f,.06,.06,Lr,0,s*(SW+.05),PLAT+1.08))
+  }
+  put(acc,m.glassRail,lbox(f,SW*2,1.0,.03,-Lr/2,0,PLAT+.55))
+  put(acc,m.alu,lbox(f,SW*2,.06,.06,-Lr/2,0,PLAT+1.08))
+  // the concourse under the platform: a tiled floor, a white ceiling with round lamps
+  const cf=midFrame(I.A,I.B,su0-6)
+  put(acc,m.tile,lbox(cf,14,.1,26,0,0,CONC-.05))
+  put(acc,m.ceiling,lbox(cf,14,.1,26,0,0,DECKY-1.3))
+  for(const s of [-1,1])put(acc,m.ceiling,lbox(cf,.2,DECKY-1.3-CONC,26,0,s*7,(DECKY-1.3+CONC)/2))
+  put(acc,m.ceiling,lbox(cf,14,DECKY-1.3-CONC,.2,-13,0,(DECKY-1.3+CONC)/2))
+  for(let a=-10;a<=10;a+=4)for(const b of [-4,0,4]){const d=new T.CylinderGeometry(.3,.3,.04,16);put(acc,m.lamp,placeIn(d,cf,a,b,DECKY-1.37))}
+  // walkways: the stairs (in the track frame's v, u) and the concourse floor
+  const c=toTrack(f.x,f.z),vA=c.v+(-SW+.1)*nb(f),vB=c.v+(.7)*nb(f)
+  const ua=c.u+(Lr/2-.8)*na(f),ub=c.u+(Lr/2-.8-run)*na(f)
+  stairsZ(Math.min(vA,vB),Math.max(vA,vB),ua,ub,PLAT,CONC)
+  const cc=toTrack(cf.x,cf.z)
+  floor(cc.v-6.5,cc.u-12.5,cc.v+6.5,ub+.5,CONC)
+}
+const nb=(f:Frame)=>f.nx*N.x+f.nz*N.z      // how b maps onto v (≈ 1)
+const na=(f:Frame)=>f.dx*D2().x+f.dz*D2().z
+import { D } from './frame'
+const D2=()=>D
+
+export function buildStation(L:Lines){
+  const g=new T.Group(),acc:Acc=new Map(),m=M()
+  const [t1,t2,t3,t4]=L.tracks
+  const islands:Island[]=[
+    {name:'local',A:t1,B:t2,u0:LOCAL_U[0],u1:LOCAL_U[1],doors:'smart',cars:10,color:'#f2c51c',code:'JB',num:'25',
+      prev:['ひらい','Hirai'],next:['こいわ','Koiwa'],tracks:[1,2],dest:['秋葉原・新宿方面','小岩・船橋・千葉方面']},
+    {name:'rapid',A:t3,B:t4,u0:RAPID_U[0],u1:RAPID_U[1],doors:'panel',cars:15,color:'#1f4fa8',code:'JO',num:'23',
+      prev:['きんしちょう','Kinshichō'],next:['いちかわ','Ichikawa'],tracks:[3,4],dest:['錦糸町・東京・横浜方面','船橋・津田沼・千葉方面']},
+  ]
+  for(const I of islands)island(I,m,acc,g)
+  flush(g,acc)
+  g.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true}})
+  return g
+}

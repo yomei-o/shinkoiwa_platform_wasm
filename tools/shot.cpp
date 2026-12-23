@@ -1,10 +1,11 @@
-// Native check of the renderer: load a baked scene and write PNG views.
-//   shot <scene.bin> <docs dir> <out.png> [era] [x z yaw pitch] [w h]
-// era: present | future.  docs dir holds daylight.bin, afterlight.bin and sky_*.bin.
+// Native check of the renderer: load a baked scene and write a PNG view.
+//   shot <scene.bin> <docs dir> <out.png> [era] [w h] [x y z yaw pitch fovY]
+// era: day (overcast) | clear. The cars come from cars.bin next to scene.bin (bake/entry.ts).
 #include "shinkoiwa.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cmath>
 #include <fstream>
 #include <string>
@@ -18,12 +19,10 @@ static std::vector<uint8_t> readFile(const std::string& p) {
 }
 
 int main(int argc,char** argv) {
-  if(argc<4){fprintf(stderr,"shot <scene.bin> <docs> <out.png> [era] [x z yaw pitch] [w h]\n");return 1;}
+  if(argc<4){fprintf(stderr,"shot <scene.bin> <docs> <out.png> [era] [w h] [x y z yaw pitch fovY]\n");return 1;}
   std::string docs=argv[2];
-  std::string era=argc>4?argv[4]:"present";
-  tp::Camera cam;
-  if(argc>8){cam.pos.x=(float)atof(argv[5]);cam.pos.z=(float)atof(argv[6]);cam.yaw=(float)atof(argv[7]);cam.pitch=(float)atof(argv[8]);}
-  int W=argc>10?atoi(argv[9]):960,H=argc>10?atoi(argv[10]):540;
+  std::string era=argc>4?argv[4]:"day";
+  tp::setThreads(getenv("TP_THREADS")?atoi(getenv("TP_THREADS")):(int)std::thread::hardware_concurrency());
   auto t0=std::chrono::steady_clock::now();
   auto lap=[&](const char* what){
     double s=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count();
@@ -31,70 +30,71 @@ int main(int argc,char** argv) {
   };
   std::vector<uint8_t> data=readFile(argv[1]);
   tp::Scene scene;
-  struct Ctx{std::string docs;} ctx{docs};
+  struct Ctx{std::string docs,scene;} ctx{docs,argv[1]};
   auto onEras=[](tp::Scene& sc,void* u){
-    const std::string& d=((Ctx*)u)->docs;
-    for(auto& e:sc.eras){
-      bool fut=e.name=="future";
-      auto pr=readFile(d+(fut?"/afterlight.bin":"/daylight.bin"));
-      if(!tp::loadProbes(pr.data(),pr.size(),e.probes))fprintf(stderr,"probes?\n");
-      auto sk=readFile(d+(fut?"/sky_summer.bin":"/sky_sunrise.bin"));
-      if(!tp::loadSky(sk.data(),sk.size(),e.sky))fprintf(stderr,"sky?\n");
+    Ctx& c=*(Ctx*)u;
+    for(size_t i=0;i<sc.eras.size();i++){
+      auto& e=sc.eras[i];
+      if(!sc.isWorldEra((int)i))continue;
+      auto sk=readFile(c.docs+"/data/sky_"+(e.name=="clear"?"clear":"overcast")+".bin");
+      if(!tp::loadSky(sk.data(),sk.size(),e.sky))fprintf(stderr,"sky %s?\n",e.name.c_str());
+      // the baked cloud layer (optional)
+      std::string nm=e.name=="clear"?"clear":"overcast";
+      auto L=readFile(c.docs+"/../.cache/clouds_"+nm+".rgba"),C=readFile(c.docs+"/data/clouds_"+nm+"_clear.bin");
+      if(L.size()>24&&!C.empty()&&!getenv("NOCLOUDS")){
+        uint32_t w,h;float e0,e1,S;memcpy(&w,&L[4],4);memcpy(&h,&L[8],4);memcpy(&e0,&L[12],4);memcpy(&e1,&L[16],4);memcpy(&S,&L[20],4);
+        if(tp::loadClouds(e.sky,L.data()+24,w,h,e0,e1,S,C.data(),C.size()))printf("clouds %ux%u\n",w,h);
+      }
     }
   };
   if(!tp::parseScene(data.data(),data.size(),scene,onEras,&ctx)){fprintf(stderr,"%s\n",scene.error.c_str());return 1;}
   data.clear();data.shrink_to_fit();
-  lap("parsed, lit, clustered");
+  {auto g=readFile(docs+"/data/gi_"+(era=="clear"?"clear":"overcast")+".bin");if(!g.empty()&&!getenv("NOGI")&&tp::loadGI(g.data(),g.size(),scene.gi))printf("gi grid %dx%dx%d\n",scene.gi.nu,scene.gi.nv,scene.gi.ny);}
+  lap("parsed, clustered");
+  if(getenv("TEXINFO"))for(auto& t:scene.textures){double r=0,g=0,b=0;for(uint32_t p:t.mips[0]){r+=p&255;g+=(p>>8)&255;b+=(p>>16)&255;}size_t n=t.mips[0].size();printf("tex %s %dx%d flipY%d srgb%d mean %.0f %.0f %.0f\n",t.name.c_str(),t.w,t.h,t.flipY,t.srgb,r/n,g/n,b/n);}
   printf("%zu clusters, %zu triangles, %zu vertices (%.0f MiB)\n",scene.clusters.size(),scene.triangles,
     scene.vertices,scene.vertices*sizeof(tp::Vtx)/1048576.0);
+  if(getenv("MATINFO"))for(size_t i=0;i<scene.materials.size();i++)printf("mat %zu %s color %.2f %.2f %.2f map %d\n",i,scene.materials[i].info.c_str(),scene.materials[i].color.x,scene.materials[i].color.y,scene.materials[i].color.z,scene.materials[i].map);
   tp::finishScene(scene);
-  lap("shadows");
+  lap("lit");
+  std::vector<tp::CarInst> cars;
+  {
+    std::string sb=argv[1];std::string dir=sb.find('/')==std::string::npos?".":sb.substr(0,sb.rfind('/'));
+    auto c=readFile(getenv("CARS")?getenv("CARS"):dir+"/cars.bin");
+    size_t n=c.size()/(13*4);
+    const float* f=(const float*)c.data();
+    for(size_t i=0;i<n;i++){tp::CarInst ci;ci.model=(int)f[i*13];for(int k=0;k<12;k++)ci.m[k]=f[i*13+1+k];cars.push_back(ci);}
+    printf("%zu cars\n",n);
+  }
+  tp::Camera cam;
+  cam.pos={scene.spawn[0],scene.view[2],scene.spawn[1]};cam.yaw=scene.spawn[2];cam.pitch=scene.spawn[3];
+  int W=argc>6?atoi(argv[5]):1400,H=argc>6?atoi(argv[6]):1050;
+  cam.fovY=scene.view[3];
+  if(argc>12){cam.pos={(float)atof(argv[7]),(float)atof(argv[8]),(float)atof(argv[9])};cam.yaw=(float)atof(argv[10]);cam.pitch=(float)atof(argv[11]);cam.fovY=(float)atof(argv[12]);}
+  else{float aspect=(float)W/H;cam.fovY=2*std::atan(std::tan(scene.view[3]*.00872665f)*std::min(1.2f,std::max(.6f,1.333f/aspect)))*57.29578f;}
   int ei=0;
   for(size_t i=0;i<scene.eras.size();i++)if(scene.eras[i].name==era)ei=(int)i;
-  tp::setThreads(getenv("TP_THREADS")?atoi(getenv("TP_THREADS")):(int)std::thread::hardware_concurrency());
-  printf("%d threads\n",tp::threadCount());
-  tp::Frame f;f.resize(W,H);
+  tp::Frame f,mirror;f.resize(W,H);
   tp::DrawStats st;
-  for(int k=0;k<3;k++)st=tp::render(scene,ei,cam,f,-20,true);
-  tp::tonemap(scene,ei,f,scene.eras[ei].future?1.f:0.f);
-  if(getenv("FRAMES")){
-    // FRAMES=n: n more frames as the page draws them (TAA jitter), out_0.png .. out_<n-1>.png,
-    // to look for flicker between frames.
-    int n=atoi(getenv("FRAMES"));std::string base=argv[3];base=base.substr(0,base.rfind('.'));
+  int frames=getenv("FRAMES")?atoi(getenv("FRAMES")):8;
+  for(int k=0;k<frames;k++)st=tp::render(scene,ei,cam,f,cars,&mirror,0);
+  f.frameNo=0;
+  if(getenv("TP_PIX")){int px,py;sscanf(getenv("TP_PIX"),"%d,%d",&px,&py);size_t i=(size_t)py*W+px;printf("pix %d,%d color %.3f %.3f %.3f depth %.4f amb %.3f %.3f %.3f ao %.2f water %.2f\n",px,py,f.color[i*3],f.color[i*3+1],f.color[i*3+2],f.depth[i],f.amb[i*3],f.amb[i*3+1],f.amb[i*3+2],f.ao[i],f.waterF.empty()?0:f.waterF[i]);}
+  tp::tonemap(scene,ei,f);
+  printf("render %.1f ms: %d clusters (%d occluded), %lld vertices, %d triangles, %lld px shaded\n",
+    st.ms,st.clusters,st.occluded,st.vertices,st.triangles,st.pixels);
+  std::vector<uint8_t> px((size_t)W*H*3);
+  for(size_t i=0;i<(size_t)W*H;i++){px[i*3]=f.rgba[i]&255;px[i*3+1]=(f.rgba[i]>>8)&255;px[i*3+2]=(f.rgba[i]>>16)&255;}
+  stbi_write_png(argv[3],W,H,3,px.data(),W*3);
+  if(getenv("SEQ")){
+    // SEQ=n: n more frames as the page draws them (TAA jitter), out_0.png .. : to compare for flicker
+    int n=atoi(getenv("SEQ"));std::string base=argv[3];base=base.substr(0,base.rfind('.'));
     for(int k=0;k<n;k++){
-      tp::render(scene,ei,cam,f,-20,true);tp::tonemap(scene,ei,f,scene.eras[ei].future?1.f:0.f);
-      std::vector<uint8_t> px((size_t)W*H*3);
+      tp::render(scene,ei,cam,f,cars,&mirror,0);tp::tonemap(scene,ei,f);
       for(size_t i=0;i<(size_t)W*H;i++){px[i*3]=f.rgba[i]&255;px[i*3+1]=(f.rgba[i]>>8)&255;px[i*3+2]=(f.rgba[i]>>16)&255;}
       stbi_write_png((base+"_"+std::to_string(k)+".png").c_str(),W,H,3,px.data(),W*3);
     }
   }
-  if(getenv("TP_JITTER")){
-    // Walk forward slowly for 24 frames (30 fps) and diff the last two final
-    // frames: what still flickers once the history has settled.
-    f.taa=!getenv("TP_NOTAA");
-    std::vector<uint32_t> a;
-    tp::Camera c2=cam;
-    for(int k=0;k<48;k++){
-      if(!getenv("TP_STILL")){c2.pos.z-=.04f;c2.pitch=cam.pitch+.004f*std::sin(k*.5f);c2.pos.y=cam.pos.y+.01f*std::sin(k*.7f);}
-      a=f.rgba;
-      tp::render(scene,ei,c2,f,-20,true);
-      tp::tonemap(scene,ei,f,scene.eras[ei].future?1.f:0.f);
-    }
-    std::vector<uint8_t> d((size_t)W*H*3);
-    double sum=0;
-    for(size_t i=0;i<(size_t)W*H;i++)for(int k=0;k<3;k++){
-      int v=std::abs((int)((a[i]>>(8*k))&255)-(int)((f.rgba[i]>>(8*k))&255));
-      d[i*3+k]=(uint8_t)std::min(255,v*3);sum+=v;
-    }
-    std::string dn=std::string(argv[3])+".diff.png";
-    stbi_write_png(dn.c_str(),W,H,3,d.data(),W*3);
-    printf("mean abs diff between the last two frames %.2f\n",sum/(W*H*3.0));
-  }
-  printf("render %.1f ms: %d clusters (%d occluded), %lld vertices, %d triangles, %d set up, %lld px tested, %lld shaded\n",
-    st.ms,st.clusters,st.occluded,st.vertices,st.triangles,st.setup,st.tested,st.pixels);
-  std::vector<uint8_t> px((size_t)W*H*3);
-  for(size_t i=0;i<(size_t)W*H;i++){px[i*3]=f.rgba[i]&255;px[i*3+1]=(f.rgba[i]>>8)&255;px[i*3+2]=(f.rgba[i]>>16)&255;}
-  stbi_write_png(argv[3],W,H,3,px.data(),W*3);
   lap("written");
   return 0;
 }

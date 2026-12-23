@@ -1,9 +1,11 @@
-// shinkoiwa_platform_wasm — software renderer (base: tokyo_platform_wasm, Kōenji).
-// The scene itself is built by the original TypeScript (upstream/src) and
-// arrives as one TKPS buffer (bake/export.ts). Nothing here needs a GPU.
+// shinkoiwa_platform_wasm — software renderer (lineage: tokyo_platform_wasm → hida_platform_wasm → ochanomizu_kandagawa_wasm).
+// The scene is built in TypeScript (scene/) with three.js and arrives as one
+// TKPS buffer (bake/export.ts). Nothing here needs a GPU.
+// The rasterizer comes from yomei-o/tokyo_platform_wasm (MIT).
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -59,7 +61,17 @@ struct Material {
   uint32_t flags=0;
   std::string info,finish;
   bool organic=false;
-  bool thin=false;     // ground cover, river grass, pond weed: thinned with distance
+  bool thin=false;     // grass: thinned with distance
+  bool indoor=false;   // lit by the room lights as well as the sky
+  bool canopy=false;   // aerial photo: forest pixels get tree crowns (render.cpp canopyShade)
+  bool cleared=false;  // walked and ploughed (platforms, forecourt): only patches of snow and slush
+  float weatherAmt=1;  // how much per-pixel grime (userData.weather)
+  float gain=1;        // light on the surface scaled (userData.gain): leaves that glow with light let through
+  bool water=false;    // the river: a mirror (reflection pass) over a dark body
+  // Facades with windows (userData.win): the texture's alpha marks the glass (0.5 = glass,
+  // 1 = wall); the panes show a room behind them (interior mapping) and a reflection with a
+  // little tilt per pane. bays x storeys: the cells of one texture tile.
+  float winBays=0,winStoreys=0,winLit=0,winBlind=0,winDepth=1.1f;
   bool cutout() const { return alphaTest>0; }
   bool blend() const { return (flags&M_TRANSPARENT)!=0; }
 };
@@ -78,25 +90,43 @@ static_assert(sizeof(Vtx)==36,"Vtx layout");
 struct Cluster {
   int material=0;
   int era=0;          // index into Scene::eras
+  int model=-1;       // a car model (drawn once per placed car), -1 = static
   Vec3 bmin,bmax;
   std::vector<Vtx> v;
   std::vector<uint32_t> idx;
+  // Until finishScene lights the vertices: albedo rgb and normal xyz.
+  std::vector<float> pend;
 };
 
-struct Obstacle { float x,z,w,d; };
-
-struct Probes {
-  // Six-axis irradiance cells, as daylight.bin / afterlight.bin (half floats).
-  std::vector<float> rgb;  // [z][y][face][x] * 3
-  bool ok=false;
-  Vec3 sample(Vec3 p,Vec3 n,bool future) const;
-};
+// A box the walker cannot enter while standing on a level floor in [y0,y1].
+struct Obstacle { float x,z,w,d,y0,y1; };
+// Where the walker's feet may be: a rectangle at height y0, or a ramp (stairs)
+// from y0 at its low edge to y1 at its high edge along x (axis 0) or z (axis 1).
+// axis 0/1: y0 at x0 (z0), y1 at x1 (z1). axis -1: flat at y0.
+struct Walkway { float x0,z0,x1,z1,y0,y1;int axis; float heightAt(float x,float z) const; };
 
 struct Sky {
   int w=0,h=0;
   std::vector<float> rgb;
-  Vec3 at(Vec3 ray,Vec3 sun,bool summer) const;
+  float uSun=.595f;  // where the sun's azimuth sits in the panorama
+  float elevSun=-9;  // the sun's elevation in the panorama (found at load)
+  // tilt: lift the panorama so its sun sits at our sun's height (for light).
+  // The backdrop is drawn untilted (its clouds where the photographer saw
+  // them) with the panorama's own sun disc clipped.
+  Vec3 at(Vec3 ray,Vec3 sun,bool tilt=true) const;
+  // Volumetric clouds baked offline (tools/clouds.cpp) for the backdrop: a layer of opacity
+  // and in-scattered light from elevation ce0 to ce1, over the clear sky they were lit by.
+  // The panorama above already carries the same clouds (for light); this is the sharp copy.
+  int cw=0,ch=0;float ce0=0,ce1=0,cS=1;
+  std::vector<uint8_t> layer;     // RGBA8: A opacity, RGB = (light / cS)^(1/2.2)
+  int qw=0,qh=0;std::vector<float> clear;   // upper half, rows 90..0 deg, columns u
+  bool hasClouds() const {return cw>0&&qw>0;}
+  float uOf(Vec3 ray,Vec3 sun) const;
+  Vec3 clearAt(Vec3 ray,Vec3 sun) const;
+  float cloudAt(Vec3 ray,Vec3 sun,Vec3& light) const;   // opacity; light = in-scattered
 };
+bool loadClouds(Sky& sky,const uint8_t* rgba,int w,int h,float e0,float e1,float scale,
+                const uint8_t* clear,size_t clearSize);
 
 struct Shadow {
   int w=0,h=0;
@@ -106,13 +136,61 @@ struct Shadow {
 
 struct Era {
   std::string name;
-  bool future=false;
   Vec3 sun,sunPower,fog;
-  float fogDensity=.0076f,exposure=1.08f;
-  Probes probes;
+  float fogDensity=.0006f,exposure=1.08f,grade=0;
+  float groundAlbedo=.2f;
+  float skyGain=1;          // scales the sky's light on surfaces (not the sky itself)
+  float skyView=1,skySat=1; // the sky as seen: brightness and colour of the backdrop
+  float skyPolar=0;         // polariser: how much the blue 90 deg from the sun darkens
+  float cloudContrast=0;    // exponent stretching the clouds' brightness about a mid grey
+  // AgX tone curve and auto exposure (from kamakura_crossing_wasm). With
+  // autoExposure the exposure meters the frame (centre-weighted, sky counted
+  // less) to mid-grey, times 2^aeBias; `exposure` is then unused.
+  // Winter: fresh snow on every surface facing up (render.cpp), lit by the sun and skyUp.
+  float snow=0;Vec3 skyUp;
+  bool agx=false,autoExposure=false;
+  float aeBias=0;
+  // The look: sunlit haze toward the sun, bloom, and a colour grade.
+  Vec3 glow{0,0,0};         // in-scattered sunlight at full haze, looking at the sun
+  float hazeDist=900;       // metres for the haze to reach 63 %
+  float horizonHaze=0;      // the backdrop sky turning milky toward the horizon (0..1)
+  Vec3 horizonTint{1,1,1};  // its colour, relative to the sky's own brightness there
+  float bloom=.1f,sat=1.1f,contrast=1.05f;
+  float scurve=0;           // S-curve on the display values (0 = none): deeper blacks, softer highlights
+  float lift=1;             // scales the cool lift of the darks
+  Vec3 shadowTint{.94f,.98f,1.06f},lightTint{1.05f,1.f,.93f};
+  Vec3 indoor{0,0,0};       // room lights, added to indoor materials
+  bool lampsOn=false;
   Sky sky;
   Shadow shadow;
   std::vector<int> clusters;
+  std::vector<std::vector<int>> modelClusters;   // per car model
+};
+
+// Baked indirect light (bake/gi.mjs): a probe grid in the track frame
+// (u along view[0..1], v across), six directions per probe, irradiance / pi
+// in the 'day' era's units.
+struct GIGrid {
+  int nu=0,nv=0,ny=0;
+  float u0=0,v0=0,y0=0,pu=1,pv=1,py=1;
+  std::vector<float> d;   // [iy][iv][iu][face 6][rgb]
+  bool ok=false;
+  // Radiance-equivalent light arriving at p for normal n; `inside` goes to 0
+  // near the grid's edges (blend with the sky-visibility estimate there).
+  Vec3 sample(Vec3 p,Vec3 n,float dx,float dz,float& inside) const;
+};
+bool loadGI(const uint8_t* data,size_t size,GIGrid& g);
+
+// The city's blocks seen from above (heights and colours on a coarse grid): what the
+// curtain walls reflect (render.cpp marches the reflected ray through it).
+struct CityGrid {
+  float x0=-1000,z0=-1000,cell=5;int n=0;
+  std::vector<float> h;          // top of the tallest facade in the cell (0 = open)
+  std::vector<uint32_t> col;     // its albedo, 8 bits per channel (linear * 255); alpha 1 = glass
+  float maxH=0;
+  static const int B=8;
+  std::vector<float> bmax;      // per block of BxB cells: the tallest top
+  bool ok() const {return n>0;}
 };
 
 struct Scene {
@@ -121,32 +199,43 @@ struct Scene {
   std::vector<Cluster> clusters;
   std::vector<Era> eras;
   std::vector<Obstacle> obstacles;
-  int trainEra=-1;
+  std::vector<Walkway> walkways;
+  GIGrid gi;
+  CityGrid city;
+  float spawn[4]={0,0,3.14159f,0};   // x z yaw pitch
+  // view[0..1]: the direction the train runs (x,z; it moves by dz along it),
+  // view[2]: eye height when there are no walkways (free camera), view[3]: fovY.
+  float view[4]={0,1,1.6f,0};
+  std::vector<int> eraModel;   // per era: the car model it holds, -1 = a world era
+  int nModels=0;
+  float region[4]={-150,-150,150,150};   // x0 z0 x1 z1: where shadows and sky visibility are measured
+  float waterY=-1e9f;          // height of the water plane (reflection pass)
+  bool isWorldEra(int e) const { return eraModel[e]<0; }
   std::string error;
   size_t triangles=0,vertices=0;
 };
 
 // Building a scene: begin, then textures / materials / meshes in any order
-// (a mesh after its material), then finish. Probes and skies must be set on
-// the eras before the first mesh, because meshes are lit as they arrive.
+// (a mesh after its material), then finish. Skies must be set before finish:
+// the vertices are lit there, from the sky the geometry lets them see.
 void beginScene(Scene& s,const std::vector<std::string>& eraNames);
 int addTexture(Scene& s,int w,int h,uint32_t flags,const std::string& name,const uint32_t* rgba);
 int addMaterial(Scene& s,const float f[10],const int maps[3],uint32_t flags,const std::string& info);
 void addMesh(Scene& s,int era,int material,size_t nv,size_t ni,const float* pos,const float* nrm,
              const float* uv,const float* col,const float* gain,const uint32_t* idx);
-void finishScene(Scene& s);   // sorts draw lists and renders the shadow maps
+void finishScene(Scene& s);   // shadow maps, sky visibility, vertex lighting
 
-bool loadProbes(const uint8_t* data,size_t size,Probes& p);
 bool loadSky(const uint8_t* data,size_t size,Sky& sky);
 // TKPS file (bake/export.ts FileSink). onEras runs after the era names are known.
 bool parseScene(const uint8_t* data,size_t size,Scene& s,void (*onEras)(Scene&,void*),void* user);
-void buildShadow(Scene& s,int era);
+// Orthographic depth map looking along -dir, fitted around the box [lo,hi].
+void renderDepth(const Scene& s,int era,Vec3 dir,Vec3 lo,Vec3 hi,int w,int h,Shadow& out,bool withCutouts);
 
 struct Camera {
-  Vec3 pos{2.36f,1.564f,10.26f};
-  float yaw=.046f,pitch=-.036f,roll=0;
+  Vec3 pos{0,7.3f,-80};
+  float yaw=3.14159f,pitch=-.05f,roll=0;
   float fovY=61;  // degrees
-  float nearZ=.045f,farZ=420;
+  float nearZ=.045f,farZ=9000;   // the ranges beyond the valley, as blue silhouettes
 };
 
 struct Frame {
@@ -154,24 +243,38 @@ struct Frame {
   std::vector<float> color;   // linear RGB
   std::vector<float> depth;   // 1/w, 0 = empty
   std::vector<uint32_t> rgba; // final, for the canvas
-  // Temporal anti-aliasing (the original uses TRAA): sub-pixel jitter each
-  // frame, then blend with the previous frame reprojected through the depth.
+  // Ambient occlusion (GTAO in screen space, from kamakura_crossing_wasm): the
+  // indirect light of each opaque pixel (after fog), its normal, the occlusion.
+  std::vector<float> amb;      // linear RGB
+  std::vector<uint16_t> nrm;   // octahedral world normal, 0 = none
+  std::vector<float> ao,aoTmp;
+  float aoStrength=1,aoRadius=.9f;
+  // Temporal anti-aliasing: sub-pixel jitter each frame, then blend with the
+  // previous frame reprojected through the depth.
   bool taa=true;
   std::vector<float> history,scratch,histW;   // histW: view depth of the history, 0 = sky
   std::vector<uint8_t> dyn,histDyn;            // pixel shows the moving train
   std::vector<uint8_t> histN;                  // frames averaged into the history (standing still)
+  // The river: per pixel the mirror's weight (0 = not water) and the ripple's shift of the lookup.
+  std::vector<float> waterF;std::vector<int16_t> waterOff;
+  int waterY0=0,waterY1=0;
   int era=-1;
   struct View { Vec3 pos,right,up,back; float fx=1,fy=1,jx=0,jy=0; bool valid=false; } cur,prev;
   unsigned frameNo=0;
+  float ev=0; int evEra=-1;    // auto exposure (log gain), smoothed over frames
   void resize(int W,int H);
 };
 
 struct DrawStats { int clusters=0,triangles=0,setup=0,occluded=0; double ms=0; long long pixels=0,tested=0,vertices=0; };
 
-// Render one era (and the train when trainZ is given) into f.color, then tone map into f.rgba.
-DrawStats render(const Scene& s,int era,const Camera& cam,Frame& f,float trainZ,bool train);
-void tonemap(const Scene& s,int era,Frame& f,float mixFuture);
+// A placed car: a model and its transform (world = R * local + t; row-major 3x4).
+struct CarInst { int model; float m[12]; };
+// Render one era with the cars into f.color (with the river's reflection drawn from the
+// mirrored camera into `mirror`, when given), then tone map into f.rgba.
+DrawStats render(const Scene& s,int era,const Camera& cam,Frame& f,const std::vector<CarInst>& cars,Frame* mirror,float time);
+void tonemap(const Scene& s,int era,Frame& f);
 void setThreads(int n);   // render / tonemap workers, including the caller
 int threadCount();
+void parallelFor(int n,const std::function<void(int)>& f);   // f(0..n-1) on the workers
 
 } // namespace tp

@@ -1,6 +1,6 @@
 // node check.mjs [out-dir] — open docs/ in the installed Chrome with WebGL and
-// WebGPU switched off, wait for the scene, walk a little and save screenshots.
-//   CHROME=<path to chrome.exe>  QUERY='?year=2126'
+// WebGPU switched off, wait for the scene, and save a screenshot of each era.
+//   CHROME=<path to chrome>  QUERY='?t=snow'
 import { chromium } from 'playwright-core'
 import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
@@ -10,7 +10,7 @@ const here=dirname(fileURLToPath(import.meta.url))
 const docs=resolve(here,'../docs')
 const out=resolve(process.argv[2]??resolve(here,'../.cache/check'))
 await mkdir(out,{recursive:true})
-const types={'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm','.jpg':'image/jpeg','.webp':'image/webp'}
+const types={'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm','.jpg':'image/jpeg','.webp':'image/webp','.bin':'application/octet-stream','.json':'application/json'}
 const server=createServer(async(req,res)=>{
   const p=resolve(docs,'.'+decodeURIComponent(req.url.split('?')[0]).replace(/\/$/,'/index.html'))
   let body
@@ -19,13 +19,26 @@ const server=createServer(async(req,res)=>{
 }).listen(0,'127.0.0.1')
 await new Promise(r=>server.once('listening',r))
 const url=process.env.URL??`http://127.0.0.1:${server.address().port}/${process.env.QUERY??''}`
-const chrome=process.env.CHROME??(process.platform==='darwin'?process.env.HOME+'/Library/Caches/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-mac-arm64/chrome-headless-shell':'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe')
-const browser=await chromium.launch({executablePath:chrome,headless:true,
+// Playwright's own Chromium (CHROME=<path> to use another; some managed
+// Chrome builds close headless tabs after a few seconds).
+// On macOS, default to Playwright's headless shell if it is installed (no full Chromium needed).
+import { readdirSync as _rd, existsSync as _ex } from 'node:fs'
+import { homedir as _home } from 'node:os'
+if(!process.env.CHROME&&process.platform==='darwin'){
+  const base=_home()+'/Library/Caches/ms-playwright'
+  for(const d of (_ex(base)?_rd(base):[]).filter(d=>d.startsWith('chromium_headless_shell')).sort().reverse()){
+    for(const sub of ['chrome-headless-shell-mac-arm64','chrome-headless-shell-mac-x64']){const p=`${base}/${d}/${sub}/chrome-headless-shell`;if(_ex(p)){process.env.CHROME=p;break}}
+    if(process.env.CHROME)break
+  }
+}
+const browser=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{}),headless:true,
   args:['--disable-gpu','--disable-webgl','--disable-3d-apis','--disable-webgpu']})
 try{
   const page=await browser.newPage({viewport:{width:1280,height:720}})
   page.on('console',m=>console.log('[page]',m.type(),m.text()))
-  page.on('pageerror',e=>console.log('[pageerror]',e.message))
+  page.on('pageerror',e=>console.log('[pageerror]',e.message,e.stack??''))
+  page.on('crash',()=>console.log('[crash] page crashed'))
+  page.on('close',()=>console.log('[close] page closed'))
   const gl=await page.evaluate(()=>({webgl:!!document.createElement('canvas').getContext('webgl'),
     webgl2:!!document.createElement('canvas').getContext('webgl2'),webgpu:!!navigator.gpu}))
   console.log('APIs available:',JSON.stringify(gl))
@@ -34,17 +47,22 @@ try{
   await page.waitForFunction(()=>document.body.classList.contains('ready')||document.body.classList.contains('failed'),null,{timeout:300000,polling:500})
   console.log('ready after',((Date.now()-t0)/1000).toFixed(1),'s', await page.locator('#status').textContent())
   await page.keyboard.press('KeyP')
-  await page.mouse.click(640,360)
-  await page.waitForTimeout(3000)
+  // No click: pointer lock makes some headless Chrome builds close the tab,
+  // and some close idle headless tabs after a few seconds: keep this short.
+  await page.evaluate(()=>document.body.classList.remove('help'))
+  await page.waitForTimeout(800)
   console.log(await page.locator('#info').textContent())
-  await page.screenshot({path:resolve(out,'start.png')})
-  await page.keyboard.down('KeyW');await page.waitForTimeout(2500);await page.keyboard.up('KeyW')
-  await page.waitForTimeout(500)
+  await page.screenshot({path:resolve(out,'day.png')})
+  // Walk (fly) forward along the line for 3 s.
+  await page.keyboard.down('KeyW');await page.waitForTimeout(3000);await page.keyboard.up('KeyW')
+  await page.waitForTimeout(800)
   console.log(await page.locator('#info').textContent())
-  await page.screenshot({path:resolve(out,'walked.png')})
-  await page.keyboard.press('KeyT');await page.waitForTimeout(2500)
-  console.log(await page.locator('#info').textContent())
-  await page.screenshot({path:resolve(out,'travelled.png')})
+  await page.screenshot({path:resolve(out,'moved.png')})
+  // STRESS=n: n more rounds of walking and turning (the resolution drops while moving)
+  for(let k=0;k<Number(process.env.STRESS??0);k++){
+    const key=['KeyW','KeyA','KeyS','KeyD','ArrowLeft','ArrowRight'][k%6]
+    await page.keyboard.down(key);await page.waitForTimeout(700+(k%3)*400);await page.keyboard.up(key);await page.waitForTimeout(150+(k%4)*120)
+  }
   const mem=await page.evaluate(()=>performance.memory?.usedJSHeapSize)
   console.log('JS heap MB',mem&&Math.round(mem/1048576))
 }finally{

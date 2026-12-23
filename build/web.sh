@@ -1,7 +1,8 @@
 #!/bin/sh
-# Everything the page needs: assets, the JS bundle (original TS + loader), the WASM.
+# Everything the page needs: skies, textures, the JS bundles (scene + loader, three.js viewer), the WASM.
 set -e
 cd "$(dirname "$0")/.."
 (cd bake && [ -d node_modules ] || npm ci)
-(cd bake && node sky.mjs && node assets.mjs >/dev/null && node web.mjs)
+sh build/sky.sh
+(cd bake && node assets.mjs && node web.mjs && node viewer.mjs)
 sh build/wasm.sh

@@ -1,6 +1,7 @@
 // Walk the built three.js scene and hand every texture, material and mesh to
 // a sink: FileSink writes a TKPS file (Node bake), the web build feeds WASM.
-// The TKPS layout is read by src/scene.cpp (parseScene).
+// The TKPS layout (version 2) is read by src/scene.cpp (parseScene).
+// From yomei-o/tokyo_platform_wasm (MIT), with walkways and a layout added.
 import * as T from 'three'
 
 export type MeshData={
@@ -13,8 +14,13 @@ export interface Sink {
   texture(w:number,h:number,flags:number,name:string,rgba:Uint8Array):void
   material(f:Float32Array,maps:Int32Array,flags:number,info:string):void
   mesh(m:MeshData):void|Promise<void>
-  obstacle(x:number,z:number,w:number,d:number):void
+  obstacle(o:Obstacle):void
+  walkway(w:Walkway):void
+  layout(spawn:number[],view:number[],region:number[]):void
 }
+export type Obstacle={x:number,z:number,w:number,d:number,y0:number,y1:number}
+export type Walkway={x0:number,z0:number,x1:number,z1:number,y0:number,y1:number,axis:number}
+export type Extra={obstacles:Obstacle[],walkways:Walkway[],layout:{spawn:number[],view:number[],region:number[]}}
 
 const MAX_TEX=Number((globalThis as any).process?.env?.MAX_TEX??2048)
 
@@ -31,10 +37,16 @@ function readPixels(tex:T.Texture):Pixels|null{
   if(!img)return null
   const w=img.width,h=img.height
   if(!w||!h)return null
+  if(!img.getContext&&!img.data){
+    // An ImageBitmap or <img>: read it through a canvas.
+    const c=canvas(w,h);c.getContext('2d').drawImage(img,0,0)
+    return readPixels(Object.assign(Object.create(tex),{image:c}) as T.Texture)
+  }
   if(img.getContext){
     // A canvas. Shrink large ones with the 2D context's own filtering.
     let s=1
-    while(Math.max(w*s,h*s)>MAX_TEX)s/=2
+    const lim=Math.max(MAX_TEX,tex.userData?.maxTex??0)   // a texture may ask for more (the trains' sides)
+    while(Math.max(w*s,h*s)>lim)s/=2
     const tw=Math.max(1,Math.round(w*s)),th=Math.max(1,Math.round(h*s))
     let c=img
     if(s<1){
@@ -68,7 +80,7 @@ function readPixels(tex:T.Texture):Pixels|null{
 }
 
 export async function walkScene(eras:Record<string,T.Object3D>,
-  obstacles:{x:number,z:number,w:number,d:number}[],sink:Sink,
+  extra:Extra,sink:Sink,
   progress?:(done:number,total:number)=>Promise<void>|void){
   const textures=new Map<T.Texture,number>()
   const materials=new Map<T.Material,number>()
@@ -114,8 +126,6 @@ export async function walkScene(eras:Record<string,T.Object3D>,
       if(!(o.material instanceof T.MeshStandardMaterial)&&!(o.material instanceof T.MeshBasicMaterial)){
         unknown.add(o.material.type+' '+(o.material.name||o.name))
       }
-      // Tactile studs: 1.5M triangles of 5 mm bumps. The tile under them stays.
-      if(o.userData.studs)return
       const count=o instanceof T.InstancedMesh?o.count:1
       for(let i=0;i<count;i++)meshes.push({era,mesh:o,instance:o instanceof T.InstancedMesh?i:-1})
     })
@@ -125,6 +135,16 @@ export async function walkScene(eras:Record<string,T.Object3D>,
   const m4=new T.Matrix4(),im=new T.Matrix4(),nm=new T.Matrix3(),v=new T.Vector3()
   const ic=new T.Color()
   let done=0
+  if((globalThis as any).process?.env?.GEOSTATS){
+    // GEOSTATS=1: vertex counts by material name and by distance band from the photo view
+    const by=new Map<string,number[]>()
+    for(const {mesh} of meshes){const g=mesh.geometry as T.BufferGeometry,p=g.attributes.position;if(!p)continue
+      const mm=mesh.material as any,k=mm.name||((mm.vertexColors?'vc ':'')+(mm.map?.name||mm.map?.image?.width||'')+' #'+(mm.color?.getHexString?.()??'')+(mm.userData?.organic?' org':'')+(mm.alphaTest?' cut':''))
+      g.computeBoundingSphere();const c=g.boundingSphere!.center.clone().applyMatrix4(mesh.matrixWorld)
+      const dd=Math.hypot(c.x-10,c.z+8),band=dd<150?0:dd<300?1:dd<600?2:3
+      let e=by.get(k);if(!e){e=[0,0,0,0];by.set(k,e)}e[band]+=p.count}
+    for(const [k,e] of [...by].sort((a,b)=>b[1].reduce((x,y)=>x+y)-a[1].reduce((x,y)=>x+y)).slice(0,30))console.log('geo',k.padEnd(28),e.map(v=>(v/1000).toFixed(0)+'k').join(' '))
+  }
   for(const {era,mesh,instance} of meshes){
     const g=mesh.geometry as T.BufferGeometry
     const p=g.attributes.position
@@ -172,14 +192,16 @@ export async function walkScene(eras:Record<string,T.Object3D>,
     await sink.mesh({era,material,pos,nrm,uv:uvA,col:colA,gain:gainA,idx:ia})
     if(progress)await progress(++done,meshes.length)
   }
-  for(const o of obstacles)sink.obstacle(o.x,o.z,o.w,o.d)
+  for(const o of extra.obstacles)sink.obstacle(o)
+  for(const w of extra.walkways)sink.walkway(w)
+  sink.layout(extra.layout.spawn,extra.layout.view,extra.layout.region)
 }
 
 // Node: collect everything into one TKPS file image.
 export class FileSink implements Sink {
   eras:string[]=[]
   nTex=0;nMat=0;nMesh=0
-  tex:Uint8Array[]=[];mat:Uint8Array[]=[];meshes:Uint8Array[]=[];obs:number[]=[]
+  tex:Uint8Array[]=[];mat:Uint8Array[]=[];meshes:Uint8Array[]=[];obs:number[]=[];walks:number[]=[];lay:number[]=[]
   stats={vertices:0,triangles:0}
   private static enc(parts:(ArrayBufferView|string|number[])[]){
     const chunks:Uint8Array[]=[]
@@ -216,10 +238,13 @@ export class FileSink implements Sink {
     this.meshes.push(FileSink.enc(parts));this.nMesh++
     this.stats.vertices+=nv;this.stats.triangles+=m.idx.length/3
   }
-  obstacle(x:number,z:number,w:number,d:number){this.obs.push(x,z,w,d)}
+  obstacle(o:Obstacle){this.obs.push(o.x,o.z,o.w,o.d,o.y0,o.y1)}
+  walkway(w:Walkway){this.walks.push(w.x0,w.z0,w.x1,w.z1,w.y0,w.y1,w.axis)}
+  layout(spawn:number[],view:number[],region:number[]){this.lay=[...spawn,...view,...region]}
   bytes(){
-    const head=FileSink.enc([new TextEncoder().encode('TKPS'),[1,this.eras.length,this.nTex,this.nMat,this.nMesh],...this.eras])
-    const tail=FileSink.enc([[this.obs.length/4],new Float32Array(this.obs)])
+    const head=FileSink.enc([new TextEncoder().encode('TKPS'),[3,this.eras.length,this.nTex,this.nMat,this.nMesh],...this.eras])
+    const tail=FileSink.enc([[this.obs.length/6],new Float32Array(this.obs),[this.walks.length/7],new Float32Array(this.walks),
+      new Float32Array(this.lay)])
     return FileSink.join([head,...this.tex,...this.mat,...this.meshes,tail])
   }
 }

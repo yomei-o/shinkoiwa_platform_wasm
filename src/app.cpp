@@ -1,6 +1,7 @@
 // The WASM entry points: the page streams the scene in, then calls tp_frame
 // once per animation frame with the input it collected. Walking follows
-// upstream/src/walk.ts (speeds, damping, head bob, obstacle push-out).
+// tokyo-platform's walk.ts (speeds, damping, head bob, obstacle push-out),
+// on walkways with heights: platforms, stairs and the footbridges.
 #include "shinkoiwa.h"
 #include <algorithm>
 #include <cmath>
@@ -18,24 +19,26 @@ using namespace tp;
 namespace {
 
 struct Walk {
-  float px=2.36f,pz=10.26f;
+  float px=0,pz=0,floor=0,feet=0;
   float vx=0,vz=0;
-  float yaw=.046f,pitch=-.036f,aim=.046f,tilt=-.036f;
+  float yaw=0,pitch=0,aim=0,tilt=0;
   float height=1.564f,roll=0,cycle=0,weight=0,crouch=0;
+  int on=-1;   // walkway under the feet
   bool keys[16]={};
   bool crouchToggle=false;
 };
 
 struct App {
   Scene scene;
-  Frame frame;
+  Frame frame,mirror;
+  std::vector<CarInst> cars;
   Camera cam;
   Walk walk;
   int era=0;         // index into scene.eras
   int target=0;      // era being travelled to
   float fade=0;      // 0..1..0 white-out while crossing years
   bool crossing=false;
-  double time=0,rail=0;
+  double time=0,rail=16;   // start with the train standing at platform 1
   float scale=1;
   DrawStats stats;
   float info[16];
@@ -48,21 +51,75 @@ int eraIndex(const char* name){
   return 0;
 }
 
-void constrain(float& x,float& z){
-  const float r=.248f;
-  x=std::clamp(x,-3.433f,3.433f);
-  z=std::clamp(z,-53.34f,53.34f);
-  for(const Obstacle& o:app->scene.obstacles){
-    float dx=x-std::clamp(x,o.x-o.w,o.x+o.w);
-    float dz=z-std::clamp(z,o.z-o.d,o.z+o.d);
-    float d2=dx*dx+dz*dz;
-    if(d2>=r*r||d2==0)continue;
-    float push=r/std::sqrt(d2)-1;
-    x+=dx*push;z+=dz*push;
+// The walkway at (x,z) whose height continues from y; -1 if none. The one
+// underfoot (`current`) is kept while it still fits; a flight of stairs or a
+// slope is taken from a floor only at its foot, so paths can run past them.
+int walkwayAt(float x,float z,float y,int current=-1){
+  int best=-1;float bd=1e9f;
+  const auto& ws=app->scene.walkways;
+  for(int i=0;i<(int)ws.size();i++){
+    const Walkway& w=ws[i];
+    if(x<std::min(w.x0,w.x1)||x>std::max(w.x0,w.x1)||z<std::min(w.z0,w.z1)||z>std::max(w.z0,w.z1))continue;
+    float d=std::fabs(w.heightAt(x,z)-y);
+    if(d>=.5f)continue;
+    // Precedence: the stairs underfoot > stairs at their foot > the floor underfoot.
+    if(i==current)d-=w.axis>=0?2.f:1.f;
+    else if(w.axis>=0&&d<.22f)d-=1.5f;
+    if(d<bd){bd=d;best=i;}
   }
+  return best;
 }
 
-enum Key { K_W,K_A,K_S,K_D,K_SHIFT,K_C,K_LEFT,K_RIGHT,K_UP,K_DOWN };
+// Walkways and obstacles are in the track frame (x = across, z = along the
+// line, see world/frame.ts); the walker moves in world space.
+inline void toLocal(float x,float z,float& lx,float& lz){
+  const float dx=app->scene.view[0],dz=app->scene.view[1];
+  lx=x*dz-z*dx;lz=x*dx+z*dz;
+}
+inline void toWorld(float lx,float lz,float& x,float& z){
+  const float dx=app->scene.view[0],dz=app->scene.view[1];
+  x=lz*dx+lx*dz;z=lz*dz-lx*dx;
+}
+
+// Move from (x,z) by (dx,dz): stay on the walkways, slide along their edges,
+// and keep out of obstacles on level floors.
+void move(Walk& w,float dx,float dz){
+  const auto& ws=app->scene.walkways;
+  if(ws.empty()){w.px+=dx;w.pz+=dz;return;}
+  float px,pz,ldx,ldz;
+  toLocal(w.px,w.pz,px,pz);
+  ldx=dx*app->scene.view[1]-dz*app->scene.view[0];ldz=dx*app->scene.view[0]+dz*app->scene.view[1];
+  auto tryAt=[&](float x,float z)->bool{
+    int i=walkwayAt(x,z,w.floor,w.on);
+    if(i<0)return false;
+    float y=ws[i].heightAt(x,z);
+    if(ws[i].axis<0){
+      const float r=.25f;
+      for(const Obstacle& o:app->scene.obstacles){
+        if(y<o.y0-.05f||y>o.y1)continue;
+        float ox=x-std::clamp(x,o.x-o.w,o.x+o.w);
+        float oz=z-std::clamp(z,o.z-o.d,o.z+o.d);
+        float d2=ox*ox+oz*oz;
+        if(d2>=r*r)continue;
+        if(d2==0)return false;
+        float push=r/std::sqrt(d2)-1;
+        x+=ox*push;z+=oz*push;
+        int j=walkwayAt(x,z,w.floor,i);
+        if(j<0)return false;
+        i=j;y=ws[i].heightAt(x,z);
+      }
+    }
+    px=x;pz=z;w.floor=y;w.on=i;
+    return true;
+  };
+  if(!tryAt(px+ldx,pz+ldz)){
+    if(!(std::fabs(ldx)>1e-6f&&tryAt(px+ldx,pz)))
+      if(std::fabs(ldz)>1e-6f)tryAt(px,pz+ldz);
+  }
+  toWorld(px,pz,w.px,w.pz);
+}
+
+enum Key { K_W,K_A,K_S,K_D,K_SHIFT,K_C,K_LEFT,K_RIGHT,K_UP,K_DOWN,K_Q,K_E };
 
 void step(float dt){
   Walk& w=app->walk;
@@ -87,8 +144,11 @@ void step(float dt){
   float k=1-std::exp(-dt*(tl>0?10.f:14.f));
   w.vx+=(tx-w.vx)*k;w.vz+=(tz-w.vz)*k;
   float lx=w.px,lz=w.pz;
-  w.px+=w.vx*dt;w.pz+=w.vz*dt;
-  constrain(w.px,w.pz);
+  move(w,w.vx*dt,w.vz*dt);
+  // Free camera (no walkways): Q / E move down and up.
+  if(app->scene.walkways.empty())w.floor+=(down(K_E)-down(K_Q))*pace*dt;
+  // Feet follow the floor quickly but not instantly (stairs, kerbs).
+  w.feet=damp(w.feet,w.floor,18,dt);
   float traveled=std::sqrt((w.px-lx)*(w.px-lx)+(w.pz-lz)*(w.pz-lz));
   float speed=traveled/std::max(.0001f,dt);
   float stride=.632f+.086f*speed;
@@ -97,7 +157,7 @@ void step(float dt){
   float shift=std::sin(w.cycle),bob=-std::cos(w.cycle*2);
   float sway=w.weight*.04f*shift+.002f*std::sin(t*1.4f);
   float breath=.0039f*std::sin(t*1.74f);
-  float y=1.563f-.603f*w.crouch+w.weight*(bob*.026f+std::sin(w.cycle*4)*.004f)+breath;
+  float y=w.feet+1.563f-.603f*w.crouch+w.weight*(bob*.026f+std::sin(w.cycle*4)*.004f)+breath;
   w.height=damp(w.height,y,39,dt);
   w.roll=damp(w.roll,std::clamp((w.yaw-w.aim)*.087f,-.048f,.048f)-.013f*strafe-.014f*w.weight*shift,12,dt);
   Camera& c=app->cam;
@@ -125,12 +185,29 @@ API void tp_begin(const char* names) {
   }
   beginScene(app->scene,list);
 }
-API int tp_probes(int era,const uint8_t* data,int size) {
-  return loadProbes(data,size,app->scene.eras[era].probes);
+API int tp_sky(int era,const uint8_t* data,int size,float uSun) {
+  Sky& k=app->scene.eras[era].sky;
+  if(!loadSky(data,size,k))return 0;
+  k.uSun=uSun;
+  return 1;
 }
-API int tp_sky(int era,const uint8_t* data,int size) {
-  return loadSky(data,size,app->scene.eras[era].sky);
+// The baked clouds for an era's backdrop (tools/clouds.cpp; web/main.ts unpacks the WebP).
+API int tp_clouds(const char* era,const uint8_t* rgba,int w,int h,float e0,float e1,float S,const uint8_t* clear,int clearSize) {
+  for(auto& e:app->scene.eras)if(e.name==era)return loadClouds(e.sky,rgba,w,h,e0,e1,S,clear,clearSize)?1:0;
+  return 0;
 }
+// Where the view's shadows and sky visibility are measured (x0 z0 x1 z1), and the river.
+API void tp_region(float x0,float z0,float x1,float z1,float water) {
+  Scene& s=app->scene;s.region[0]=x0;s.region[1]=z0;s.region[2]=x1;s.region[3]=z1;s.waterY=water;
+}
+// The cars this frame: n x (model, 12 floats of a row-major 3x4 transform), as floats.
+API void tp_cars(const float* d,int n) {
+  if(!app)return;
+  app->cars.resize(n);
+  for(int i=0;i<n;i++){app->cars[i].model=(int)d[i*13];for(int k=0;k<12;k++)app->cars[i].m[k]=d[i*13+1+k];}
+}
+API int tp_gi(const uint8_t* data,int size) { return app&&loadGI(data,size,app->scene.gi)?1:0; }
+API int tp_era_count() { return app?(int)app->scene.eras.size():0; }
 API int tp_texture(int w,int h,int flags,const char* name,const uint32_t* rgba) {
   return addTexture(app->scene,w,h,flags,name,rgba);
 }
@@ -141,12 +218,37 @@ API void tp_mesh(int era,int material,int nv,int ni,const float* pos,const float
                  const float* col,const float* gain,const uint32_t* idx) {
   addMesh(app->scene,era,material,nv,ni,pos,nrm,uv,col,gain,idx);
 }
-API void tp_obstacle(float x,float z,float w,float d) {
-  app->scene.obstacles.push_back({x,z,w,d});
+API void tp_obstacle(float x,float z,float w,float d,float y0,float y1) {
+  app->scene.obstacles.push_back({x,z,w,d,y0,y1});
 }
-API void tp_finish(int startFuture) {
+API void tp_walkway(float x0,float z0,float x1,float z1,float y0,float y1,int axis) {
+  app->scene.walkways.push_back({x0,z0,x1,z1,y0,y1,axis});
+}
+API void tp_layout(float sx,float sz,float syaw,float spitch,float dx,float dz,float eye,float fov) {
+  Scene& s=app->scene;
+  s.spawn[0]=sx;s.spawn[1]=sz;s.spawn[2]=syaw;s.spawn[3]=spitch;
+  s.view[0]=dx;s.view[1]=dz;s.view[2]=eye;s.view[3]=fov;
+}
+void spawnWalker(){
+  Walk& w=app->walk;
+  const Scene& s=app->scene;
+  w.px=s.spawn[0];w.pz=s.spawn[1];w.yaw=w.aim=s.spawn[2];w.pitch=w.tilt=s.spawn[3];
+  // Start on the highest walkway under the spawn point (a footbridge deck).
+  float best=-1e9f,lx,lz;
+  toLocal(w.px,w.pz,lx,lz);
+  for(int i=0;i<(int)s.walkways.size();i++){
+    const Walkway& k=s.walkways[i];
+    if(lx<std::min(k.x0,k.x1)||lx>std::max(k.x0,k.x1)||lz<std::min(k.z0,k.z1)||lz>std::max(k.z0,k.z1))continue;
+    float y=k.heightAt(lx,lz);
+    if(y>best){best=y;w.on=i;}
+  }
+  w.floor=w.feet=best>-1e8f?best:s.view[2]-1.563f;
+  w.height=w.feet+1.563f;
+}
+API void tp_finish(const char* startEra) {
   finishScene(app->scene);
-  app->era=app->target=eraIndex(startFuture?"future":"present");
+  app->era=app->target=eraIndex(startEra);
+  spawnWalker();
 }
 
 // ---- running
@@ -166,14 +268,18 @@ API void tp_look(float dx,float dy) {
 API void tp_crouch_toggle() { if(app)app->walk.crouchToggle=!app->walk.crouchToggle; }
 API void tp_travel() {
   if(!app||app->crossing)return;
+  int n=(int)app->scene.eras.size(),t=app->era;
+  do t=(t+1)%n; while(!app->scene.isWorldEra(t)&&t!=app->era);
+  if(t==app->era)return;
   app->crossing=true;
-  app->target=app->scene.eras[app->era].future?eraIndex("present"):eraIndex("future");
+  app->target=t;
 }
 API void tp_restart() {
   if(!app)return;
   bool c=app->walk.crouchToggle;
   app->walk=Walk();
   app->walk.crouchToggle=c;
+  spawnWalker();
 }
 
 // Advance by dt seconds and render a w x h frame. Returns the RGBA pixels.
@@ -197,13 +303,14 @@ API uint32_t* tp_frame(float dt,int w,int h) {
   f.resize(w,h);
   Camera& c=app->cam;
   float aspect=(float)w/h;
-  c.fovY=aspect<1?std::clamp(68+(1-aspect)*28,67.f,84.f):std::clamp(68-(aspect-1)*9,52.f,67.f);
-  // train.ts: a 240 m train passes every 58 s at 14.85 m/s.
-  float front=(float)std::fmod(app->rail+7,58.0)*14.85f-180;
-  bool train=front<240+180;
-  const Era& e=app->scene.eras[app->era];
-  app->stats=render(app->scene,app->era,c,f,front,train);
-  tonemap(app->scene,app->era,f,e.future?1.f:0.f);
+  // A longer lens than a game's: the mountains stand up behind the station.
+  c.fovY=aspect<1?std::clamp(60+(1-aspect)*28,60.f,78.f):std::clamp(56-(aspect-1)*8,44.f,56.f);
+  // A scene may ask for its own lens (the photo's, about 40 degrees across).
+  // view[3] is the vertical angle at 4:3; wider screens keep its horizontal angle (the photo's
+  // width), so a 16:9 window crops the top and bottom instead of adding road at the sides.
+  if(app->scene.view[3]>0)c.fovY=aspect<1?app->scene.view[3]*1.6f:2*std::atan(std::tan(app->scene.view[3]*.00872665f)*std::clamp(1.333f/aspect,.6f,1.2f))*57.29578f;
+  app->stats=render(app->scene,app->era,c,f,app->cars,&app->mirror,(float)app->time);
+  tonemap(app->scene,app->era,f);
   if(app->fade>0){
     float a=app->fade*app->fade*(3-2*app->fade);
     int add=(int)(a*255);
@@ -216,13 +323,13 @@ API uint32_t* tp_frame(float dt,int w,int h) {
   return f.rgba.data();
 }
 
-// [ms, clusters, triangles, pixels, x, z, era(0/1 future), crossing, vertices(M), tris in scene(M)]
+// [ms, clusters, triangles, pixels, x, z, era index, crossing, vertices(M), tris in scene(M), y]
 API float* tp_info() {
   if(!app)return nullptr;
   float* i=app->info;
   i[0]=(float)app->stats.ms;i[1]=(float)app->stats.clusters;i[2]=(float)app->stats.triangles;
   i[3]=(float)app->stats.pixels;i[4]=app->walk.px;i[5]=app->walk.pz;
-  i[6]=app->scene.eras[app->era].future?1.f:0.f;i[7]=app->crossing?1.f:0.f;
-  i[8]=app->scene.vertices/1e6f;i[9]=app->scene.triangles/1e6f;
+  i[6]=(float)app->era;i[7]=app->crossing?1.f:0.f;
+  i[8]=app->scene.vertices/1e6f;i[9]=app->scene.triangles/1e6f;i[10]=app->walk.feet;
   return i;
 }
