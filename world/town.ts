@@ -534,16 +534,17 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
         }
       }
     }
-    // near the station the faces toward the railway are walls of signboards (the photos: shop and
-    // clinic boards on every floor, vertical ones on the corners, all colours): generic words only
+    // near the station the faces toward the railway carry signboards (the photos: big shop and
+    // clinic boards on the lower floors, vertical ones on the corners; not a board on every window,
+    // which read as a wall of stickers): generic words only
     if(d<230&&h>8&&kind!=='glass'&&!b.part){
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<5)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,vv=viewVec(a[0],a[1])
         if((nx*vv[0]+nz*vv[1])/Math.hypot(vv[0],vv[1])<.5)continue
-        const nfl=Math.min(7,Math.floor((h-3.5)/3.2)),ncol=Math.max(1,Math.floor(l/4.6))
+        const nfl=Math.min(4,Math.floor((h-3.5)/3.2)),ncol=Math.max(1,Math.floor(l/5.5))
         for(let k=0;k<nfl;k++)for(let j=0;j<ncol;j++){
-          const hr=hash(hx+i*13+j,hz+k*7,140);if(hr>.6)continue
-          const bw=2.4+hash(hx+j,hz+k,141)*1.8,bh=.7+hash(hx+k,hz+j,142)*.35,t=(j+.5)*l/ncol
+          const hr=hash(hx+i*13+j,hz+k*7,140);if(hr>(k<2?.5:.3))continue
+          const bw=3.4+hash(hx+j,hz+k,141)*1.8,bh=1.0+hash(hx+k,hz+j,142)*.4,t=(j+.5)*l/ncol
           const sg=new T.PlaneGeometry(Math.min(bw,l/ncol-.3),bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.14,y0+4.4+k*3.2,a[1]+tz*t+nz*.14)
           const slot=Math.floor(hash(hx+j*3,hz+k*5,143)*8),uv=sg.attributes.uv
           for(let q=0;q<uv.count;q++)uv.setXY(q,uv.getX(q),1-(slot+1)/8+uv.getY(q)/8)
