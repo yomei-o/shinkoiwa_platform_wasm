@@ -58,7 +58,9 @@ const M=()=>({
   benchFrame:mat(0x9ea3a3,{rough:.4,metal:.6}),
   room:(()=>{const m=canvasMat(256,256,(c,w,h)=>{c.fillStyle='#f1f0eb';c.fillRect(0,0,w,h);for(let x=0;x<w;x+=64){c.fillStyle='rgba(0,0,0,.08)';c.fillRect(x,0,2,h)}paintPatina(c,w,h,{stains:.4,streaks:.3,seed:66})},{repeat:true,rough:.6});m.userData.weather=.06;return m})(),
   // platform doors
-  pdWhite:(()=>{const m=mat(0xeef0ef,{rough:.35,metal:.05});m.userData.clean=true;m.userData.weather=.04;return m})(),
+  pdWhite:(()=>{const m=mat(0xdcdfde,{rough:.35,metal:.25});m.userData.clean=true;m.userData.weather=.04;return m})(),
+  pdCap:(()=>{const m=mat(0xeceeed,{rough:.3,metal:.3});m.userData.clean=true;return m})(),
+  pdGlass:(()=>{const m=mat(0xa8bcc0,{opacity:.28,rough:.05,metal:.4});m.side=T.DoubleSide;m.userData.clean=true;return m})(),
   pdGrey:mat(0xb9bcbc,{rough:.4,metal:.3}),
   pdBlue:mat(0x2457b0,{rough:.4}),
   glass:(()=>{const m=mat(0x2b3438,{rough:.08,metal:.6});m.userData.clean=true;return m})(),
@@ -186,16 +188,20 @@ function trackSign(I:Island,track:number){
 const stopSign=()=>canvasMat(128,192,(c,w,h)=>{c.fillStyle='#f6f6f2';c.fillRect(0,0,w,h);c.fillStyle='#d32a24';c.fillRect(0,0,w,56)
   c.fillStyle='#fff';c.font=`700 26px ${FONT}`;c.textAlign='center';c.fillText('非常停止',w/2,38)
   c.fillStyle='#222';c.font=`600 22px ${FONT}`;c.fillText('ボタン',w/2,90);c.fillText('▼',w/2,128);c.fillStyle='#e8c42a';c.beginPath();c.arc(w/2,166,16,0,7);c.fill()},{rough:.5})
-// a platform-door cabinet face: white with the blue band near the top and a small notice
-const cabinetFace=()=>canvasMat(256,128,(c,w,h)=>{c.fillStyle='#f1f2f1';c.fillRect(0,0,w,h)
-  c.fillStyle='#2457b0';c.fillRect(0,12,w,12);c.fillStyle='rgba(0,0,0,.08)';c.fillRect(0,h-6,w,6)
-  c.fillStyle='#cfd2d2';c.fillRect(w*.72,48,40,26);c.fillStyle='#e9a23a';c.fillRect(w*.72+4,52,12,8)},{rough:.35})
-const leafFace=()=>canvasMat(256,128,(c,w,h)=>{c.fillStyle='#eceeed';c.fillRect(0,0,w,h)
-  c.fillStyle='#2457b0';c.fillRect(0,10,w,9)
-  // the window in the leaf
-  const g=c.createLinearGradient(0,34,0,108);g.addColorStop(0,'#55636a');g.addColorStop(1,'#20282c');c.fillStyle='#b8bcbc';c.fillRect(w*.22-4,30,w*.56+8,84);c.fillStyle=g;c.fillRect(w*.22,34,w*.56,76)
-  c.fillStyle='rgba(255,255,255,.18)';c.fillRect(w*.22,34,w*.2,76)},{rough:.3})
-
+// a platform-door cabinet face (the photos): pale silver-grey steel, the blue band near the top
+// ending short of the trailing edge, an access panel, the car / door number plate and stickers
+const cabinetFace=(car:number)=>canvasMat(256,192,(c,w,h)=>{
+  const g=c.createLinearGradient(0,0,0,h);g.addColorStop(0,'#e3e5e4');g.addColorStop(1,'#c9cccc');c.fillStyle=g;c.fillRect(0,0,w,h)
+  c.fillStyle='#2457b0';c.fillRect(0,16,w*.82,14);c.fillStyle='#8fb0e0';c.fillRect(w*.82,16,w*.18,14)
+  c.strokeStyle='rgba(60,64,66,.35)';c.lineWidth=1.5;c.strokeRect(w*.12,46,w*.5,78);c.strokeRect(2,2,w-4,h-4)
+  c.fillStyle='rgba(60,64,66,.3)';c.fillRect(0,h*.62,w,1.2)
+  // the number plate (white, black text) and two pictogram stickers
+  c.fillStyle='#fafaf8';c.fillRect(w*.7,44,58,30);c.fillStyle='#1e1e1e';c.font=`700 20px ${FONT}`;c.textAlign='center';c.fillText(String(car),w*.7+16,66);c.font=`600 11px ${FONT}`;c.fillText('号車',w*.7+42,64)
+  for(let k=0;k<3;k++){c.fillStyle='#f4f4f2';c.fillRect(w*.7+k*20,80,17,22);c.fillStyle=k===1?'#d23a2c':'#c0563a';c.beginPath();c.arc(w*.7+k*20+8.5,90,5.5,0,7);c.fill()}
+  paintPatina(c,w,h,{stains:.25,streaks:.25,seed:20+car})},{rough:.35,metal:.25})
+// the fixed panels and the leaves: pale grey with a big window framed in dark grey (the window
+// itself is a separate see-through pane)
+const panelFrame=()=>mat(0xc6caca,{rough:.35,metal:.3})
 function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   const {u0,u1}=I
   const [su0,su1]=STAIR_U
@@ -457,18 +463,27 @@ function platformDoors(I:Island,m:Mats,acc:Acc){
   const mid=(I.u0+I.u1)/2,n=I.cars,doors=[-7.0,-2.35,2.35,7.0],OW=2.8
   const opens:number[]=[]
   for(let c=0;c<n;c++)for(const d of doors)opens.push(mid+(c-(n-1)/2)*20.5+d)
-  const cab=cabinetFace(),leaf=leafFace()
+  const cabs=new Map<number,T.Material>(),cabOf=(u:number)=>{const car=Math.max(1,Math.min(n,Math.round((u-mid)/20.5+(n-1)/2)+1));let c=cabs.get(car);if(!c){c=cabinetFace(car);cabs.set(car,c)}return c}
+  const frame=panelFrame()
+  // a framed panel with a window, a along the line from ua to ub, at line b, height h0..h1
+  const panel=(ua:number,ub:number,b:number,h0:number,h1:number,thick:number)=>{
+    const f=midFrame(I.A,I.B,(ua+ub)/2),L=ub-ua,hh=h1-h0,yc=PLAT+(h0+h1)/2
+    const wa=L*.56,wh=hh*.5,wy=PLAT+h0+hh*.6
+    put(acc,frame,lbox(f,thick,hh,(L-wa)/2,-(L+wa)/4,b,yc));put(acc,frame,lbox(f,thick,hh,(L-wa)/2,(L+wa)/4,b,yc))
+    put(acc,frame,lbox(f,thick,wy-wh/2-PLAT-h0,wa,0,b,PLAT+h0+(wy-wh/2-PLAT-h0)/2));put(acc,frame,lbox(f,thick,PLAT+h1-(wy+wh/2),wa,0,b,(wy+wh/2+PLAT+h1)/2))
+    put(acc,m.black,lbox(f,thick+.004,.025,wa,0,b,wy+wh/2));put(acc,m.black,lbox(f,thick+.004,.025,wa,0,b,wy-wh/2))
+    put(acc,m.black,lbox(f,thick+.004,wh,.025,-wa/2,b,wy));put(acc,m.black,lbox(f,thick+.004,wh,.025,wa/2,b,wy))
+    put(acc,m.pdGlass,lbox(f,.012,wh,wa,0,b,wy))
+  }
   for(const s of [-1,1]){
     const line=(f:Frame)=>s*(edgeB(f)-.42)
     // the doors in each opening (closed: two leaves meeting in the middle)
     for(const u of opens){
       const f=midFrame(I.A,I.B,u),b=line(f)
       if(I.doors==='panel'){
-        for(const a of [-.7,.7]){
-          put(acc,m.pdWhite,lbox(f,.05,1.22,1.38,a,b,PLAT+.63))
-          put(acc,leaf,placeIn(new T.PlaneGeometry(1.36,1.2),f,a,b-s*.03,PLAT+.63,s>0?-Math.PI/2:Math.PI/2))
-          put(acc,leaf,placeIn(new T.PlaneGeometry(1.36,1.2),f,a,b+s*.03,PLAT+.63,s>0?Math.PI/2:-Math.PI/2))
-        }
+        // the two leaves, closed, thin; a dark seam where they meet
+        for(const a of [-.7,.7])panel(u+a-.68,u+a+.68,b,.04,1.24,.04)
+        put(acc,m.black,lbox(f,.05,1.2,.02,0,b,PLAT+.64))
       }else{
         // smart doors: light frames with three bars, no panels
         for(const a of [-.7,.7]){
@@ -486,15 +501,17 @@ function platformDoors(I:Island,m:Mats,acc:Acc){
         const cabs:[number,number][]=a1-a0>3.6?[[a0,a0+1.55],[a1-1.55,a1]]:[[a0,a1]]
         for(const [c0,c1] of cabs){
           const f=midFrame(I.A,I.B,(c0+c1)/2),b=line(f)
+          const cab=cabOf((c0+c1)/2)
           put(acc,m.pdWhite,lbox(f,.34,1.3,c1-c0,0,b,PLAT+.65))
           for(const sd of [-1,1])put(acc,cab,placeIn(new T.PlaneGeometry(c1-c0,1.28),f,0,b+sd*.172,PLAT+.65,sd>0?Math.PI/2:-Math.PI/2))
-          put(acc,m.pdGrey,lbox(f,.36,.03,c1-c0+.02,0,b,PLAT+1.315))
+          put(acc,m.pdCap,lbox(f,.37,.04,c1-c0+.02,0,b,PLAT+1.32))
+          // the plinth: a dark recess along the foot
+          put(acc,m.black,lbox(f,.35,.05,c1-c0-.02,0,b,PLAT+.025))
         }
         if(a1-a0>3.6){
           for(let u=a0+1.55;u<a1-1.55-.05;u+=2.2){
             const ue=Math.min(a1-1.55,u+2.2),f=midFrame(I.A,I.B,(u+ue)/2),b=line(f)
-            put(acc,m.pdWhite,lbox(f,.07,1.2,ue-u-.04,0,b,PLAT+.6))
-            put(acc,m.pdBlue,lbox(f,.075,.06,ue-u-.04,0,b,PLAT+1.12))
+            panel(u+.02,ue-.02,b,.06,1.24,.07)
           }
         }
       }else{
