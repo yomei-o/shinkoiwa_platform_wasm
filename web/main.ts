@@ -245,9 +245,9 @@ function run(M:any){
   view.addEventListener('pointercancel',end)
 
   let prev=performance.now(),avg=40
-  // The trains' clock: t = 0 is the photos' moment (all three lines in view); T restarts it.
-  // start half a minute before the photo's moment: the JR trains standing at the platforms
-  let trainTime=Number(params.get('tt')??-30),carPtr=0,carCap=0
+  // The trains' clock: t = 0 is the photo's moment and the page's start (both platforms empty,
+  // the first trains come in after half a minute); T restarts it.
+  let trainTime=Number(params.get('tt')??0),carPtr=0,carCap=0
   let img:ImageData|null=null
   function frame(now:number){
     const dt=Math.min(.072,(now-prev)/1000)

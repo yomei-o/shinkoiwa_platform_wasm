@@ -31,11 +31,27 @@ export function check(){
     }
   }
   console.log(bad?`${bad} overlaps`:'no overlaps','min gap on a track',minGap.toFixed(1),'m')
+  // the start (t = 0, the page's start): how far each track's nearest train is from its platform
+  // (m; 0 = at the platform), and when each track's first train stops there
+  const half=L.tracks.map((_,k)=>k<2?111:161)
+  for(let k=0;k<4;k++){
+    let near=1e9,first=1e9,who=''
+    tt.runs.forEach((r,i)=>{
+      const kk=L.tracks.indexOf(r.path)>=0?L.tracks.indexOf(r.path):L.tracks.findIndex(p=>Math.abs(p.len-r.path.len)<1e-3)
+      if(kk!==k)return
+      for(const q of [-tt.period,0,tt.period]){const sp=runSpan(r,q);if(!sp)continue
+        let [a,b]=sp;if(L.tracks.indexOf(r.path)<0){[a,b]=[r.path.len-b,r.path.len-a]}
+        const d=Math.max(0,a-(L.mids[k]+half[k]),(L.mids[k]-half[k])-b);if(d<near){near=d;who=r.kind+'#'+i}}
+      if(r.kind==='nex')return
+      for(let t=0;t<tt.period;t+=.5){const h=r.head(t),h2=r.head(t+.5);if(h!==null&&h===h2){first=Math.min(first,t);break}}
+    })
+    console.log(`track ${k+1}: at t=0 the nearest train (${who}) is ${near.toFixed(0)} m from the platform; the first stops at t=${first}`)
+  }
   // when the nex is in view of the platform (its span over the rapid platform's middle)
   tt.runs.forEach((r,i)=>{if(r.kind!=='nex')return
     let a=NaN,b=NaN
     for(let t=-60;t<tt.period;t+=.5){const sp=runSpan(r,t);if(sp&&sp[0]<L.mids[3]+160&&sp[1]>L.mids[3]-160){if(a!==a)a=t;b=t}}
-    console.log(`nex#${i}: over the rapid platform from t=${a} to ${b} (the page starts at t=-30)`)
+    console.log(`nex#${i}: over the rapid platform from t=${a} to ${b} (the page starts at t=0)`)
   })
 }
 
