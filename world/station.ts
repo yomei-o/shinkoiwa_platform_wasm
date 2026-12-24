@@ -141,23 +141,47 @@ function nameBoard(I:Island,facing:1|-1){
     paintPatina(c,w,h,{stains:.15,seed:12})
   },{rough:.45})
 }
+// the hanging departure board (both faces the same): a dark grey head with the track number in a
+// white square at both ends, the line and the direction, then two rows of amber / green LEDs
 function departureBoard(I:Island,track:number,dest:string){
-  const lab=I.name==='rapid'?'総武線(快速)':'総武線(各駅停車)'
-  return canvasMat(1024,288,(c,w,h)=>{
-    c.fillStyle='#2b2e31';c.fillRect(0,0,w,h)
-    c.fillStyle='#f4f4f2';c.fillRect(10,10,96,128);c.fillStyle='#222';c.font=`700 92px ${FONT}`;c.textAlign='center';c.fillText(String(track),58,108)
-    c.fillStyle=I.color;c.fillRect(118,18,16,112)
-    c.fillStyle='#f2f2ee';c.textAlign='left';c.font=`700 44px ${FONT}`;c.fillText(lab,150,64)
-    c.font=`500 34px ${FONT}`;c.fillText(dest,150,116)
-    // the LED rows (amber / green dots)
-    c.fillStyle='#0c0d0d';c.fillRect(10,150,w-20,128)
-    c.fillStyle='#ff8c2a';c.font=`700 44px ${FONT}`
-    c.fillText(I.name==='rapid'?'快速':'各停',30,200);c.fillText(I.name==='rapid'?'15両':'10両',170,200)
-    c.fillStyle='#7cd96a';c.fillText(dest.split('・')[0].replace('方面',''),330,200)
-    c.fillStyle='#ff8c2a';c.fillText(I.name==='rapid'?'快速':'各停',30,258);c.fillText(I.name==='rapid'?'11両':'10両',170,258)
-    c.fillStyle='#7cd96a';c.fillText((dest.split('・')[1]??dest).replace('方面',''),330,258)
-    c.fillStyle='rgba(0,0,0,.35)';for(let y=150;y<278;y+=4)c.fillRect(10,y,w-20,1.2)
-  },{rough:.5,glow:.8})
+  const lab=I.name==='rapid'?'総武線(快速)':'総武線(各駅停車)',en=I.name==='rapid'?'Sōbu Line (Rapid)':'Sōbu Line (Local)'
+  return canvasMat(1024,352,(c,w,h)=>{
+    c.fillStyle='#34383c';c.fillRect(0,0,w,h)
+    for(const x of [8,w-120]){c.fillStyle='#f6f6f3';c.fillRect(x,10,112,128);c.fillStyle='#1e1e1e';c.font=`700 104px ${FONT}`;c.textAlign='center';c.fillText(String(track),x+56,114)}
+    c.fillStyle=I.color;c.fillRect(132,16,14,116)
+    c.fillStyle='#f4f4f0';c.textAlign='left';c.font=`700 46px ${FONT}`;c.fillText(lab,160,62)
+    c.font=`400 24px ${FONT}`;c.fillText(en,162,96)
+    c.font=`600 34px ${FONT}`;c.textAlign='right';c.fillText(dest,w-140,62)
+    c.font=`400 20px ${FONT}`;c.fillStyle='#d8d8d4';c.fillText('for '+(I.name==='rapid'?(track===3?'Kinshichō, Tōkyō':'Funabashi, Chiba'):(track===1?'Akihabara, Shinjuku':'Funabashi, Chiba')),w-140,96)
+    // the LED panel: two rows (kind, cars, time, destination)
+    c.fillStyle='#08090a';c.fillRect(10,150,w-20,192)
+    const rows=I.name==='rapid'?[['快速','15両','16:12'],['快速','11両','16:24']]:[['各停','10両','16:09'],['各停','10両','16:13']]
+    const to=(dest.split('・')[track%2?1:0]??dest).replace('方面','')
+    rows.forEach((r,k)=>{const y=210+k*86
+      c.font=`700 52px ${FONT}`;c.textAlign='left';c.fillStyle='#ff8a28';c.fillText(r[0],30,y);c.fillText(r[1],170,y)
+      c.fillStyle='#ffb33a';c.fillText(r[2],330,y);c.fillStyle='#86e070';c.fillText(to,520,y)})
+    c.fillStyle='rgba(0,0,0,.4)';for(let y=150;y<342;y+=4)c.fillRect(10,y,w-20,1.3)
+    for(let x=10;x<w-10;x+=4){c.fillStyle='rgba(0,0,0,.25)';c.fillRect(x,150,1.2,192)}
+  },{rough:.5,glow:.7})
+}
+// the yellow guide sign (exit / transfer) hung over the middle of the platform
+function guideSign(I:Island){
+  return canvasMat(512,160,(c,w,h)=>{
+    c.fillStyle='#f3c623';c.fillRect(0,0,w,h)
+    c.fillStyle='#1b1b1b';c.font=`700 64px ${FONT}`;c.textAlign='left';c.fillText('↓',22,98)
+    c.font=`700 54px ${FONT}`;c.fillText('出口',96,82);c.font=`500 22px ${FONT}`;c.fillText('Exit',100,116)
+    c.fillRect(232,22,3,h-44)
+    c.font=`700 34px ${FONT}`;c.fillText(I.name==='rapid'?'各駅停車':'快速',254,66);c.font=`600 26px ${FONT}`;c.fillText(I.name==='rapid'?'1・2番線 のりかえ':'3・4番線 のりかえ',254,104)
+    c.font=`400 18px ${FONT}`;c.fillText('Transfer',256,136)
+  },{rough:.45,glow:.15})
+}
+// the track number sign hung near the platform edge
+function trackSign(I:Island,track:number){
+  return canvasMat(128,160,(c,w,h)=>{
+    c.fillStyle='#f6f6f2';c.fillRect(0,0,w,h);c.fillStyle=I.color;c.fillRect(0,h-26,w,26)
+    c.fillStyle='#1b1b1b';c.font=`700 104px ${FONT}`;c.textAlign='center';c.fillText(String(track),w/2,106)
+    c.fillStyle='#fff';c.font=`700 18px ${FONT}`;c.fillText('番線',w/2,h-7)
+  },{rough:.45,glow:.1})
 }
 const stopSign=()=>canvasMat(128,192,(c,w,h)=>{c.fillStyle='#f6f6f2';c.fillRect(0,0,w,h);c.fillStyle='#d32a24';c.fillRect(0,0,w,56)
   c.fillStyle='#fff';c.font=`700 26px ${FONT}`;c.textAlign='center';c.fillText('非常停止',w/2,38)
@@ -364,16 +388,33 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     put(acc,m.steelLight,lbox(f,2.4,.25,2.6,0,0,Y+3.7))
     block(...rectVU(f,0,0,2.3,2.5),Y-.5,Y+3)
   }
-  // ---- hanging departure boards, one over each side, and the name boards
+  // ---- hanging departure boards over the column rows (a large box hung from the eaves girder,
+  // the track number at both ends), yellow exit / transfer signs over the middle, track number
+  // signs near the edges, and the name boards
+  const boardU=[su1+16,su0-22,mid-56,...(I.name==='rapid'?[mid-118]:[])].filter(u=>u>cu0+3&&u<cu1-3)
+  const guide=guideSign(I)
+  for(const u of boardU){
+    const f=midFrame(I.A,I.B,u)
+    put(acc,m.black,lbox(f,1.42,.44,.08,0,0,Y+2.62))
+    for(const d of [1,-1])put(acc,guide,placeIn(new T.PlaneGeometry(1.36,.42),f,d*.045,0,Y+2.62,d>0?0:Math.PI))
+    for(const c of [-.55,.55])put(acc,m.steelLight,tube(fp(f,0,c,Y+2.84),fp(f,0,c,roofY(f,c)-.02),.015,4))
+  }
   for(const [s,t,dest] of [[-1,I.tracks[0],I.dest[0]],[1,I.tracks[1],I.dest[1]]] as [number,number,string][]){
-    for(const u of [su1+16,su0-22]){
+    const bm=departureBoard(I,t,dest)
+    for(const u of boardU){
       const f=midFrame(I.A,I.B,u),b=s*colB(f)
-      const bm=departureBoard(I,t,dest)
       // the boards face along the platform (both ways)
-      put(acc,m.black,lbox(f,2.5,.72,.12,0,b,Y+2.95))
-      put(acc,bm,placeIn(new T.PlaneGeometry(2.4,.66),f,.065,b,Y+2.95,0))
-      put(acc,bm,placeIn(new T.PlaneGeometry(2.4,.66),f,-.065,b,Y+2.95,Math.PI))
-      for(const c of [-1,1])put(acc,m.steelLight,tube(fp(f,0,b+c,Y+3.28),fp(f,0,b+c,Y+H0-.12),.02,4))
+      put(acc,m.black,lbox(f,3.1,1.1,.16,0,b,Y+2.72))
+      put(acc,bm,placeIn(new T.PlaneGeometry(3.0,1.03),f,.085,b,Y+2.72,0))
+      put(acc,bm,placeIn(new T.PlaneGeometry(3.0,1.03),f,-.085,b,Y+2.72,Math.PI))
+      for(const c of [-1.2,1.2])put(acc,m.steelLight,tube(fp(f,0,b+c,Y+3.27),fp(f,0,b+c,Y+H0-.12),.025,4))
+    }
+    const ts=trackSign(I,t)
+    for(let u=mid-100;u<cu1-4;u+=24){if(u<cu0+4||(u>su0-3&&u<su1+3))continue
+      const f=midFrame(I.A,I.B,u),b=s*(edgeB(f)-.95)
+      put(acc,m.black,lbox(f,.5,.62,.05,0,b,Y+2.72))
+      for(const d of [1,-1])put(acc,ts,placeIn(new T.PlaneGeometry(.46,.58),f,d*.03,b,Y+2.72,d>0?0:Math.PI))
+      put(acc,m.steelLight,tube(fp(f,0,b,Y+3.03),fp(f,0,b,roofY(f,Math.abs(b))-.02),.015,4))
     }
     // station-name boards facing each track, under the canopy near the edges
     const nb=nameBoard(I,(s<0?1:-1) as 1|-1)
