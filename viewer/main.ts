@@ -94,7 +94,7 @@ async function main(){
   const sky=skyTexture(skyB)
   scene.environment=sky;scene.environmentIntensity=1
   // overcast: a faint, high sun from the south-west through the cloud (clear: low, bright)
-  const sunDir=SKY==="clear"?new T.Vector3(-.866,.5,.03).normalize():new T.Vector3(-.45,.75,.48).normalize()
+  const sunDir=SKY==="clear"?new T.Vector3(-.811,.485,.328).normalize():new T.Vector3(-.45,.75,.48).normalize()
   // the panorama's columns start at the sun's azimuth (u = .5 there): turn the environment to match
   scene.environmentRotation.set(0,Math.atan2(sunDir.z,sunDir.x),0)
   const skyDome=await cloudSky(sky,sunDir,SKY,SKY==='clear'?1.35:.62,SKY==='clear'?1.4:1.3)

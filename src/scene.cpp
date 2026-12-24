@@ -368,11 +368,13 @@ Vec3 GIGrid::sample(Vec3 p,Vec3 n,float dx,float dz,float& inside) const {
 // World: x east, z south. The Sobu Line runs south-west to north-east (world/frame.ts).
 static void setupEra(Era& e) {
   if(e.name=="clear"){
-    // A clear September afternoon at Shin-Koiwa (the Commons photo of the rapid platform, about
-    // 16:00): the sun in the west (azimuth ~268 deg), 30 deg up (over the tall block to the west), to the right of the view down
-    // the platform toward Tokyo: it comes in under the canopy from the track 4 side and lies in
-    // long patches across the deck (also bake/gi.mjs and viewer/main.ts).
-    e.sun=normalize({-.866f,.5f,.03f});e.sunPower={70.4f,61.8f,48.8f};   // strong (1.6 x the GI bake's, bake/gi.mjs): the photo's sunlit patches burn out against the shade under the canopy
+    // A clear September afternoon at Shin-Koiwa (the Commons photo of the rapid platform,
+    // 2019-09-19; the boards show trains at 15:4x, so about 15:35): the sun in the west-south-west
+    // (azimuth 248 deg), 29 deg up, ahead and to the right of the view down the platform toward
+    // Tokyo: it comes in under the canopy from the track 4 side at a slant, and the gaps between
+    // the door cabinets throw long diagonal strips of sun across the deck (also bake/gi.mjs and
+    // viewer/main.ts)
+    e.sun=normalize({-.811f,.485f,.328f});e.sunPower={70.4f,61.8f,48.8f};   // strong (1.6 x the GI bake's, bake/gi.mjs): the photo's sunlit patches burn out against the shade under the canopy
     if(const char* sp=getenv("TP_SUNK")){float k=(float)atof(sp);e.sunPower=e.sunPower*k;}   // TP_SUNK=k: try a stronger / weaker sun
     if(const char* ts=getenv("TP_SUN")){float az,el;if(sscanf(ts,"%f,%f",&az,&el)==2){az*=.0174533f;el*=.0174533f;e.sun={std::sin(az)*std::cos(el),std::sin(el),-std::cos(az)*std::cos(el)};}}   // TP_SUN=azimuth,elevation (deg): to try the sun in the native shot
     // The look of the photo: warm light, neutral shades, a gentle S-curve (deep blacks, soft
@@ -380,7 +382,7 @@ static void setupEra(Era& e) {
     e.fog={.78f,.76f,.72f};e.fogDensity=.0007f;e.exposure=1;e.skyGain=1.3f;
     e.skyView=1.25f;e.skySat=2.2f;e.skyPolar=.2f;
     e.groundAlbedo=.2f;e.glow={.14f,.12f,.1f};e.hazeDist=3000;e.bloom=.08f;e.sat=.95f;e.contrast=1.f;
-    e.agx=false;e.autoExposure=true;e.aeBias=.35f;   // the film curve, not AgX: a crisp sunny photo whose sunlit floor clips to white
+    e.agx=false;e.autoExposure=true;e.aeBias=.15f;   // (.35 before the sun moved to 248 deg: with less of the deck in the sun the meter opens up) the film curve, not AgX: a crisp sunny photo whose sunlit floor clips to white
     e.shadowTint={1.f,1.f,1.02f};e.lightTint={1.07f,1.f,.9f};e.scurve=.35f;e.lift=.25f;
     e.horizonHaze=.8f;e.horizonTint={.85f,1.08f,1.32f};
   }else{
