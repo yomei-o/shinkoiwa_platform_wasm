@@ -297,7 +297,7 @@ const HAND:Record<string,{kind?:Kind,tone?:number,fins?:number,signWall?:boolean
   // the shopping building across the freight tracks, right in the start view: in the 2019 photo a
   // white block of about seven floors hung with big red-lettered boards, one a floor (PLATEAU
   // has it 47.5 m high, the later survey); kept to the photo's height
-  '13122-bldg-2492':{kind:'office',tone:0xb4b4b0,bands:true,h:21},
+  '13122-bldg-2492':{kind:'office',tone:0x9c9c98,bands:true,h:21},
   // Shin-Koiwa (Katsushika): the station-side block south of the local platform, top left in the
   // start view; the photo: beige over tan tile, hung with a cluster of colourful shop boards
   '13122-bldg-2122':{kind:'tile',tone:0x645a4c,signWall:true,sunlit:true},
@@ -556,7 +556,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
         for(let k=0;k<nb;k++){
           const bw=Math.min(l*.8,3.5+hash(hx+k,hz,91)*5),bh=k?.9:1.2,t=l*(.15+.7*hash(hx,hz+k,92))
           const tc=Math.max(bw/2+.2,Math.min(l-bw/2-.2,t))
-          const sg=new T.PlaneGeometry(bw,bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*tc+nx*.12,top-1.4-k*3.2,a[1]+tz*tc+nz*.12)
+          const sg=new T.PlaneGeometry(bw,bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*tc+nx*.26,top-1.4-k*3.2,a[1]+tz*tc+nz*.26)
           const slot=Math.floor(hash(hx+k*7,hz,93)*8),uv=sg.attributes.uv
           for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i),1-(slot+1)/8+uv.getY(i)/8)
           flatSigns.push(sg.toNonIndexed())
@@ -576,7 +576,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
           // in each white square, right across the front); generic words only
           const nb=Math.min(5,Math.floor((h-4)/3.4))
           for(let k=0;k<nb;k++){const bw=Math.min(l-1.5,26),t=l/2
-            const sg=new T.PlaneGeometry(bw,1.5);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.16,y0+5.2+k*3.4,a[1]+tz*t+nz*.16)
+            const sg=new T.PlaneGeometry(bw,1.5);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.3,y0+5.2+k*3.4,a[1]+tz*t+nz*.3)
             const uv=sg.attributes.uv;for(let q=0;q<uv.count;q++)uv.setXY(q,uv.getX(q)*bw/12,1-((k%4)+1)/4+uv.getY(q)/4)
             bandSigns.push(sg.toNonIndexed())}
           continue
@@ -585,14 +585,14 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
         for(let k=0;k<nfl;k++)for(let j=0;j<ncol;j++){
           const hr=hash(hx+i*13+j,hz+k*7,140);if(hr>(many?(k>1?.75:.4):k<2?.5:.3))continue
           const bw=3.4+hash(hx+j,hz+k,141)*1.8,bh=1.0+hash(hx+k,hz+j,142)*.4,t=(j+.5)*l/ncol
-          const sg=new T.PlaneGeometry(Math.min(bw,l/ncol-.3),bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.14,y0+4.4+k*3.2,a[1]+tz*t+nz*.14)
+          const sg=new T.PlaneGeometry(Math.min(bw,l/ncol-.3),bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.28,y0+4.4+k*3.2,a[1]+tz*t+nz*.28)
           const slot=Math.floor(hash(hx+j*3,hz+k*5,143)*8),uv=sg.attributes.uv
           for(let q=0;q<uv.count;q++)uv.setXY(q,uv.getX(q),1-(slot+1)/8+uv.getY(q)/8)
           ;(hand?.sunlit?sunSigns:flatSigns).push(sg.toNonIndexed())
         }
         if(many){
           // a long band across the top floor (the photo: a wide red name board over the shop boards)
-          const bw=Math.min(l-1,12),sg=new T.PlaneGeometry(bw,1.3);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*(bw/2+.5)+nx*.16,y0+4.4+nfl*3.2,a[1]+tz*(bw/2+.5)+nz*.16)
+          const bw=Math.min(l-1,12),sg=new T.PlaneGeometry(bw,1.3);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*(bw/2+.5)+nx*.3,y0+4.4+nfl*3.2,a[1]+tz*(bw/2+.5)+nz*.3)
           const uv=sg.attributes.uv;for(let q=0;q<uv.count;q++)uv.setXY(q,uv.getX(q),1-1/8+uv.getY(q)/8)
           ;(hand?.sunlit?sunSigns:flatSigns).push(sg.toNonIndexed())
         }

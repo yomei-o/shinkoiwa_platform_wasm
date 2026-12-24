@@ -678,7 +678,9 @@ void rasterTri(DrawCtx& c,const SV& v0,const SV& v1,const SV& v2) {
         if(Rr.y<0)env=env*std::max(.25f,1+Rr.y*3);
         {static const bool noCity=getenv("TP_NOCITY")!=nullptr;Vec3 hc;float hd;
          if(!noCity&&w<500&&c.city&&c.city->ok()&&cityHit(*c.city,E,P+fN*.3f,Nj,Rr,hc,hd)){float hz2=1-std::exp(-hd*.0016f);env=hc+(c.fog-hc)*hz2;}}
-        float F=.09f+.91f*std::pow(1-ndv,5.f);
+        // plain window glass: 4 % face-on (it was 9 %, which mirrored the bright sky and the
+        // sunlit blocks across the street into every pane and greyed the windows out)
+        float F=.04f+.96f*std::pow(1-ndv,5.f);
         Vec3 g{col.x*(1-F)+env.x*F,col.y*(1-F)+env.y*F,col.z*(1-F)+env.z*F};
         cr+=(g.x-cr)*gw;cg+=(g.y-cg)*gw;cb+=(g.z-cb)*gw;
       }
@@ -1124,6 +1126,10 @@ static void ambientOcclusion(const Frame::View& V,Frame& f) {
       Vec3 Vd=P*-il;
       Vec3 Nw=octDecode(ne);
       Vec3 N{dot(Nw,V.right),dot(Nw,V.up),dot(Nw,V.back)};
+      // A two-sided sheet keeps the normal of its face toward the sun (scene.cpp: the shadow
+      // offset); seen from its other face that normal points away and the whole sheet came out
+      // fully occluded (signs on faces in the shade went grey): turn it toward the eye
+      if(dot(N,Vd)<0)N=N*-1;
       float ign=fract(52.9829189f*fract(.06711056f*x+.00583715f*y));
       float rot=fract(ign+fr),jit=fract(ign*7.13f+fr*1.71f);
       float vis=0;

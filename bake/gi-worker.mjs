@@ -67,6 +67,9 @@ const total=nu*nv*ny
 for(;;){
   const k=Atomics.add(next,0,1)
   if(k>=total)break
+  // the random sequence from the probe's own index (it was one sequence per worker, so which
+  // probe got which rays depended on the scheduling and every bake came out differently)
+  seed=(Math.imul(k+1,2654435761)^Math.imul(pass,40503))>>>0
   const iu=k%nu,iv=Math.floor(k/nu)%nv,iy=Math.floor(k/(nu*nv))
   const [x,z]=toWorld(u0+iu*pu,v0+iv*pv),y=y0+iy*py
   let back=0,count=0
