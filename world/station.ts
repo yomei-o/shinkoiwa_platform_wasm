@@ -163,7 +163,7 @@ function departureBoard(I:Island,track:number,dest:string){
     const to=(dest.split('・')[track%2?1:0]??dest).replace('方面','')
     rows.forEach((r,k)=>{const y=210+k*86
       c.font=`700 52px ${FONT}`;c.textAlign='left';c.fillStyle='#ff8a28';c.fillText(r[0],30,y);c.fillText(r[1],170,y)
-      c.fillStyle='#ffb33a';c.fillText(r[2],330,y);c.fillStyle='#86e070';c.fillText(to,520,y)})
+      c.fillStyle='#ffb33a';c.fillText(r[2],330,y);c.fillStyle='#ff6a3a';c.fillText(to,520,y)})
     c.fillStyle='rgba(0,0,0,.4)';for(let y=150;y<342;y+=4)c.fillRect(10,y,w-20,1.3)
     for(let x=10;x<w-10;x+=4){c.fillStyle='rgba(0,0,0,.25)';c.fillRect(x,150,1.2,192)}
   },{rough:.5,glow:.7})
@@ -386,16 +386,16 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   }
   {
     // the staff room (a white box on the centre line)
-    const u=I.name==='rapid'?mid-82:mid+18,f=midFrame(I.A,I.B,u)
+    const u=I.name==='rapid'?mid-64:mid+18,f=midFrame(I.A,I.B,u)
     put(acc,m.room,lbox(f,2.4,3.4,5.2,0,0,Y+1.7))
     put(acc,m.black,lbox(f,.9,2.0,.03,-.0,0,Y+1.0).translate(0,0,0))
     put(acc,m.steelLight,lbox(f,2.6,.12,5.4,0,0,Y+3.46))
     block(...rectVU(f,0,0,2.5,5.3),Y-.5,Y+3)
     // two vending machines by it
-    const v=placeIn(new T.BoxGeometry(.95,1.83,.75),f,4.2,-.6,Y+.92,Math.PI/2)
+    const va=I.name==='rapid'?-1:1,v=placeIn(new T.BoxGeometry(.95,1.83,.75),f,va*4.2,-.6,Y+.92,Math.PI/2)
     put(acc,m.vend,v)
-    put(acc,m.vend,placeIn(new T.BoxGeometry(.95,1.83,.75),f,5.2,-.6,Y+.92,Math.PI/2))
-    block(...rectVU(f,4.7,-.6,.8,2.0),Y-.5,Y+2)
+    put(acc,m.vend,placeIn(new T.BoxGeometry(.95,1.83,.75),f,va*5.2,-.6,Y+.92,Math.PI/2))
+    block(...rectVU(f,va*4.7,-.6,.8,2.0),Y-.5,Y+2)
   }
   {
     // the elevator (2017 / 2018): a glazed shaft east of the stairs
@@ -408,7 +408,7 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   // ---- hanging departure boards over the column rows (a large box hung from the eaves girder,
   // the track number at both ends), yellow exit / transfer signs over the middle, track number
   // signs near the edges, and the name boards
-  const boardU=[su1+16,su0-22,mid-56,...(I.name==='rapid'?[mid-118]:[])].filter(u=>u>cu0+3&&u<cu1-3)
+  const boardU=[su1+16,su0-22,I.name==='rapid'?mid-52:mid-56,...(I.name==='rapid'?[mid-118]:[])].filter(u=>u>cu0+3&&u<cu1-3)
   const guide=guideSign(I)
   for(const u of boardU){
     const f=midFrame(I.A,I.B,u)
@@ -421,10 +421,12 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     for(const u of boardU){
       const f=midFrame(I.A,I.B,u),b=s*colB(f)
       // the boards face along the platform (both ways)
-      put(acc,m.black,lbox(f,3.1,1.1,.16,0,b,Y+2.72))
-      put(acc,bm,placeIn(new T.PlaneGeometry(3.0,1.03),f,.085,b,Y+2.72,0))
-      put(acc,bm,placeIn(new T.PlaneGeometry(3.0,1.03),f,-.085,b,Y+2.72,Math.PI))
-      for(const c of [-1.2,1.2])put(acc,m.steelLight,tube(fp(f,0,b+c,Y+3.27),fp(f,0,b+c,Y+H0-.12),.025,4))
+      // big and low (the photos: the boards hang just above head height)
+      const BY=Y+2.5
+      put(acc,m.black,lbox(f,3.55,1.26,.2,0,b,BY))
+      put(acc,bm,placeIn(new T.PlaneGeometry(3.44,1.18),f,.105,b,BY,0))
+      put(acc,bm,placeIn(new T.PlaneGeometry(3.44,1.18),f,-.105,b,BY,Math.PI))
+      for(const c of [-1.4,1.4])put(acc,m.steelLight,tube(fp(f,0,b+c,BY+.63),fp(f,0,b+c,Y+H0-.12),.025,4))
     }
     const ts=trackSign(I,t)
     for(let u=mid-100;u<cu1-4;u+=24){if(u<cu0+4||(u>su0-3&&u<su1+3))continue

@@ -70,7 +70,7 @@ function signMaterial(){
     w.forEach((ch,k)=>g.fillText(ch,x+32,52+k*step))
   }
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace
-  const m=new T.MeshStandardMaterial({map:t,roughness:.6,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:.12});m.userData.weather=.15
+  const m=new T.MeshStandardMaterial({map:t,roughness:.6,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:.22});m.userData.weather=.1
   return m
 }
 // Flat sign boards along a wall (rows of an atlas): generic words across them
@@ -83,7 +83,7 @@ function flatSignMaterial(){
     g.fillStyle=cols[i];g.fillRect(2,y+3,508,58);g.strokeStyle='rgba(0,0,0,.35)';g.lineWidth=3;g.strokeRect(3,y+4,506,56)
     g.fillStyle=i===1||i===6||i===3?'#c02a22':'#f8f6ee';g.font=`700 44px ${FONT}`;g.textAlign='center';g.fillText(WORDS_H[i],256,y+48)}
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace
-  const m=new T.MeshStandardMaterial({map:t,roughness:.55,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:.12});m.userData.weather=.12
+  const m=new T.MeshStandardMaterial({map:t,roughness:.55,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:.22});m.userData.weather=.08
   return m
 }
 
@@ -531,6 +531,31 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
           const slot=Math.floor(hash(hx+k*7,hz,93)*8),uv=sg.attributes.uv
           for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i),1-(slot+1)/8+uv.getY(i)/8)
           flatSigns.push(sg.toNonIndexed())
+        }
+      }
+    }
+    // near the station the faces toward the railway are walls of signboards (the photos: shop and
+    // clinic boards on every floor, vertical ones on the corners, all colours): generic words only
+    if(d<230&&h>8&&kind!=='glass'&&!b.part){
+      for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<5)continue
+        const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,vv=viewVec(a[0],a[1])
+        if((nx*vv[0]+nz*vv[1])/Math.hypot(vv[0],vv[1])<.5)continue
+        const nfl=Math.min(7,Math.floor((h-3.5)/3.2)),ncol=Math.max(1,Math.floor(l/4.6))
+        for(let k=0;k<nfl;k++)for(let j=0;j<ncol;j++){
+          const hr=hash(hx+i*13+j,hz+k*7,140);if(hr>.6)continue
+          const bw=2.4+hash(hx+j,hz+k,141)*1.8,bh=.7+hash(hx+k,hz+j,142)*.35,t=(j+.5)*l/ncol
+          const sg=new T.PlaneGeometry(Math.min(bw,l/ncol-.3),bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.14,y0+4.4+k*3.2,a[1]+tz*t+nz*.14)
+          const slot=Math.floor(hash(hx+j*3,hz+k*5,143)*8),uv=sg.attributes.uv
+          for(let q=0;q<uv.count;q++)uv.setXY(q,uv.getX(q),1-(slot+1)/8+uv.getY(q)/8)
+          flatSigns.push(sg.toNonIndexed())
+        }
+        // vertical boards standing off the face every ~7 m
+        for(let t=1.2;t<l-1;t+=7){if(hash(hx+t,hz+i,144)>.6)continue
+          const len=Math.min(h-4.5,3.5+hash(hx,hz+t,145)*5)
+          const sg=new T.PlaneGeometry(.85,len);sg.rotateY(Math.atan2(tx,tz));sg.translate(a[0]+tx*t+nx*.6,y0+3.6+len/2,a[1]+tz*t+nz*.6)
+          const slot=Math.floor(hash(hx+t*3,hz,146)*8),uv=sg.attributes.uv
+          for(let q=0;q<uv.count;q++)uv.setXY(q,(slot+uv.getX(q))/8,uv.getY(q))
+          signs.push(sg.toNonIndexed())
         }
       }
     }
