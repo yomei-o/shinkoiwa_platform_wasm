@@ -47,7 +47,7 @@ export async function gather(){
     const metalLoss=1-.5*(m.metalness??0)
     // what a surface gives off by itself (the platform lights, the blue skylight), in the
     // renderer's units as it adds it; night-only lamps are off in these daytime bakes
-    const em=m.emissive&&!m.userData.lamp&&!m.emissiveMap?m.emissive.clone().multiplyScalar(m.emissiveIntensity??1):null
+    const em=m.emissive&&!m.userData.lamp&&!m.emissiveMap?m.emissive.clone().multiplyScalar((m.emissiveIntensity??1)*(m.userData.giEmit??1)):null   // giEmit: a glow that lights less than it shows (the skylight)
     const count=o instanceof T.InstancedMesh?o.count:1
     for(let inst=0;inst<count;inst++){
       m4.copy(o.matrixWorld)

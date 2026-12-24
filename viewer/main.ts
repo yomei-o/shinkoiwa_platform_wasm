@@ -107,7 +107,7 @@ async function main(){
   scene.fog=new T.FogExp2(0xb8bcc4,.0006)
   scene.add(world)
   if(params.get('gi')!=='0'){
-    try{const gi=parseGI(await bin(`../data/gi_${SKY}.bin`));console.log('gi materials',applyGI(world,gi,Number(params.get('gis')??.87)))}catch(e){console.warn('no gi',e)}
+    try{const gi=parseGI(await bin(`../data/gi_${SKY}.bin`));console.log('gi materials',applyGI(world,gi,Number(params.get('gis')??.5)))}catch(e){console.warn('no gi',e)}
   }
   // the river as a mirror (the WASM renderer draws a reflection pass the same way)
   world.traverse(o=>{if(o instanceof T.Mesh&&(o.material as any).userData?.water){

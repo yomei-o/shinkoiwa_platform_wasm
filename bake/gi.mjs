@@ -42,7 +42,7 @@ const S0=SKY==="clear"?[-.866,.5,.03]:[-.45,.75,.48],sunL=Math.hypot(...S0),sun=
 // SEASON=winter: the overcast snow era (src/scene.cpp 'snow'), written to gi_winter.bin.
 const WINTER=true   // the engine finds no sun in our panoramas: never tilt them
 if(WINTER)elevSun=Math.asin(sun[1])   // an overcast sky has no sun to line up: no tilt   // an overcast sky has no sun to line up: no tilt
-const P={...G,D:[frame.D.x,frame.D.z],N:[frame.N.x,frame.N.z],sun,sunE:SKY==='clear'?[18,16,13.1]:[1.1,1.05,1.0],skyGain:SKY==='clear'?1.3:1.15,uSun:.5,elevSun,
+const P={...G,D:[frame.D.x,frame.D.z],N:[frame.N.x,frame.N.z],sun,sunE:SKY==='clear'?[44,38.6,30.5]:[1.1,1.05,1.0],skyGain:SKY==='clear'?1.3:1.15,uSun:.5,elevSun,
   rays:Number(process.env.RAYS??24),ambient:[1.9,2.05,2.3]}
 const total=G.nu*G.nv*G.ny
 async function pass(n,prev){

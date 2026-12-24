@@ -44,12 +44,14 @@ const M=()=>({
   // the red / white diagonal band at eye height (as on JR columns)
   stripes:canvasMat(128,128,(c,w,h)=>{c.fillStyle='#f2f0ea';c.fillRect(0,0,w,h);c.fillStyle='#d23a2c';for(let i=-4;i<8;i++){c.beginPath();c.moveTo(i*32,0);c.lineTo(i*32+16,0);c.lineTo(i*32+16+h,h);c.lineTo(i*32+h,h);c.fill()}},{repeat:true,rough:.5}),
   orange:mat(0xe08a24,{rough:.55}),
-  steel:mat(0x4b5154,{rough:.55,metal:.35}),
+  // the canopy steel: painted a warm grey-brown (the photo: beige girders, brownish underside)
+  steel:mat(0x5a5046,{rough:.65,metal:.1}),
+  girder:mat(0x7a6d5b,{rough:.65,metal:.05}),
   steelLight:mat(0xa9aeaa,{rough:.5,metal:.3}),
-  deckUnder:siding('#303436',10,{roof:true}),
+  deckUnder:siding('#3a322a',10,{roof:true}),
   roofTop:mat(0xd9dad6,{rough:.5,metal:.3}),
   fascia:mat(0xf0f0ec,{rough:.45,metal:.1}),
-  skylight:(()=>{const m=mat(0x2a98d8,{rough:.3,emissive:0x34b0f4,glow:.55});m.side=T.DoubleSide;m.userData.clean=true;return m})(),
+  skylight:(()=>{const m=mat(0x40b8e8,{rough:.3,emissive:0x5ccaf4,glow:1.3});m.side=T.DoubleSide;m.userData.clean=true;m.userData.giEmit=.1;return m})(),
   // the platform lights are on by day too (the photos), so not night-only 'lamp' materials
   lamp:(()=>{const m=mat(0xfffdf6,{emissive:0xfff8ec,glow:1.5,rough:.4});m.userData.clean=true;return m})(),
   blueLamp:(()=>{const m=mat(0x9fd4ff,{emissive:0x3d9cff,glow:1.3,rough:.4});m.userData.clean=true;return m})(),
@@ -268,8 +270,8 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   const colB=(f:Frame)=>Math.max(2.4,edgeB(f)-1.95)   // the column rows stand just inside the tactile strips
   const H0=3.45            // eaves girders (the column tops) over the platform
   const roofY=(f:Frame,b:number)=>{const RW=edgeB(f)+.45;return Y+H0+.62+.3*Math.min(1,Math.abs(b)/RW)}
-  const SK=.55              // half width of the skylight strip (a low blue lantern over the middle)
-  const SKY_H=.3            // the lantern stands this much over the roof at its edge
+  const SK=1.35             // half width of the skylight (the photo: a wide bright lantern over the middle)
+  const SKY_H=.4            // the lantern stands this much over the roof at its edge
   // roof sheets (underside dark corrugated, top light), both slopes
   for(const s of [-1,1]){
     const P=(f:Frame,b:number,dy=0)=>fp(f,0,s*b,roofY(f,b)+dy)
@@ -293,6 +295,11 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     const tb=(f:Frame)=>colB(f)+.45
     for(const d of [-.22,.22])put(acc,m.steelLight,ribbon(I,cu0+1,cu1-1,3,f=>[fp(f,0,s*(tb(f)+d),Y+H0+.02),fp(f,0,s*(tb(f)+d),Y+H0+.12)],1,true))
     for(let u=cu0+1.2;u<cu1-1;u+=.5){const f=midFrame(I.A,I.B,u);put(acc,m.steelLight,lbox(f,.44,.02,.04,0,s*tb(f),Y+H0+.03))}
+    // a second, higher cable ladder under the roof between the lantern and the column row (the
+    // photo: long ladders run along both sides of the skylight)
+    const tb2=(f:Frame)=>SK+1.05
+    for(const d of [-.25,.25])put(acc,m.steelLight,ribbon(I,cu0+1,cu1-1,3,f=>[fp(f,0,s*(tb2(f)+d),roofY(f,tb2(f))-.62),fp(f,0,s*(tb2(f)+d),roofY(f,tb2(f))-.52)],1,true))
+    for(let u=cu0+1.2;u<cu1-1;u+=.45){const f=midFrame(I.A,I.B,u);put(acc,m.steelLight,lbox(f,.5,.025,.04,0,s*tb2(f),roofY(f,tb2(f))-.6))}
     // purlins along under the sheets
     for(const t of [.12,.3,.48,.66,.84,.97]){
       const bb=(f:Frame)=>SK+(edgeB(f)+.45-SK)*t
@@ -305,6 +312,8 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   put(acc,m.skylight,ribbon(I,cu0,cu1,3,f=>[fp(f,0,-SK,roofY(f,SK)+SKY_H-.01),fp(f,0,SK,roofY(f,SK)+SKY_H-.01)],2,'down'))
   // the skylight's glazing bars, across every 1.5 m
   for(let u=cu0+.75;u<cu1;u+=1.5){const f=midFrame(I.A,I.B,u);put(acc,m.steel,tube(fp(f,0,-SK,roofY(f,SK)+SKY_H-.04),fp(f,0,SK,roofY(f,SK)+SKY_H-.04),.025,4))}
+  // the lantern's glazing bars along it
+  for(const bb of [-.7,.7])put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,bb-.03,roofY(f,SK)+SKY_H-.03),fp(f,0,bb+.03,roofY(f,SK)+SKY_H-.03)],2,'down'))
   // cross girders every 6 m (deeper at the columns): an I-section following the roof's
   // underside from eave to eave, the lantern's posts on it; X-bracing in the roof between them
   {
@@ -314,16 +323,16 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
       const l=Math.hypot(b1-b0,y1-y0),g=new T.BoxGeometry(l,h,w);g.translate(0,-h/2,0);g.rotateZ(Math.atan2(y1-y0,b1-b0))
       put(acc,mm,placeIn(g,f,0,(b0+b1)/2,(y0+y1)/2))}
     const mid0=(u0+u1)/2
-    for(let u=mid0+Math.ceil((cu0+1-mid0)/6)*6;u<cu1-.5;u+=6){
+    for(let u=mid0+Math.ceil((cu0+1-mid0)/3)*3;u<cu1-.5;u+=3){
       const f=midFrame(I.A,I.B,u),RW=edgeB(f)+.45,atCol=Math.abs(((u-mid0)%12+12)%12)<.5
-      const h=atCol?.6:.42
+      const h=atCol?.62:.46
       for(const s of [-1,1]){
         const y0=roofY(f,0)-.01,y1=roofY(f,RW)-.01
-        sbeam(m.steel,f,0,y0,s*RW,y1,h,.025)                              // the web
-        sbeam(m.steel,f,0,y0-h+.02,s*RW,y1-h+.02,.03,.28)                 // the bottom flange
-        sbeam(m.steel,f,0,y0,s*RW,y1,.03,.28)                             // the top flange
+        sbeam(m.girder,f,0,y0,s*RW,y1,h,.025)                             // the web
+        sbeam(m.girder,f,0,y0-h+.02,s*RW,y1-h+.02,.03,.28)                // the bottom flange
+        sbeam(m.girder,f,0,y0,s*RW,y1,.03,.28)                            // the top flange
         put(acc,m.steel,tube(fp(f,0,s*SK,roofY(f,SK)-.02),fp(f,0,s*SK,roofY(f,SK)+SKY_H),.04,4))
-        if(u+6<cu1){const g=midFrame(I.A,I.B,u+6)
+        if(u+3<cu1){const g=midFrame(I.A,I.B,u+3)
           put(acc,m.steel,tube(fp(f,0,s*(SK+.2),roofY(f,SK+.2)-.2),fp(g,0,s*(RW-.4),roofY(g,RW-.4)-.2),.03,4))
           put(acc,m.steel,tube(fp(g,0,s*(SK+.2),roofY(g,SK+.2)-.2),fp(f,0,s*(RW-.4),roofY(f,RW-.4)-.2),.03,4))}
       }
@@ -360,9 +369,12 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   }
   // eaves girders over the column rows, the whole canopy length (a deep box: web and flanges)
   for(const s of [-1,1]){
-    put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,s*colB(f),roofY(f,colB(f))),fp(f,0,s*colB(f),Y+H0-.12)],2,true))
-    put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,s*(colB(f)-.12),Y+H0-.12),fp(f,0,s*(colB(f)+.12),Y+H0-.12)],2,'down'))
+    put(acc,m.girder,ribbon(I,cu0,cu1,3,f=>[fp(f,0,s*colB(f),roofY(f,colB(f))),fp(f,0,s*colB(f),Y+H0-.12)],2,true))
+    put(acc,m.girder,ribbon(I,cu0,cu1,3,f=>[fp(f,0,s*(colB(f)-.12),Y+H0-.12),fp(f,0,s*(colB(f)+.12),Y+H0-.12)],2,'down'))
   }
+  // the ridge beam along the middle, under the lantern (the photo: a dark spine splits the skylight)
+  for(const s of [-1,1])put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,s*.12,roofY(f,0)+SKY_H-.05),fp(f,0,s*.12,roofY(f,0)-.35)],2,true))
+  put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,-.12,roofY(f,0)-.35),fp(f,0,.12,roofY(f,0)-.35)],2,'down'))
   // ---- platform doors
   platformDoors(I,m,acc)
   // ---- the stairs and the escalator down to the concourse
