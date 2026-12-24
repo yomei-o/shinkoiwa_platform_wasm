@@ -693,7 +693,11 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     // each floor and a cornice, standing proud of the wall (the texture's grid in depth, so the
     // sun and the AO pick it out instead of a flat print)
     if((d<320&&!b.part&&minH===0&&h<70&&(kind==='office'||kind==='tile'||kind==='old'||kind==='flats'||kind==='grid'||kind==='hotel'))||whiteTower){
-      const light=col.clone().lerp(new T.Color(0xf2f0ea),.25),dark=col.clone().multiplyScalar(.92)
+      // the wall is the tone times its texture (a light render, tile or paint: about .62 in linear
+      // light), the relief only the tone (vertex colours): it came out half again as bright as the
+      // wall round it, white bars across a sunlit face (the station-side block, top left)
+      const paint=col.clone().multiplyScalar(.62)
+      const light=paint.clone().multiplyScalar(1.15),dark=paint.clone().multiplyScalar(.92)
       for(let i=0;i<pts.length;i++){
         const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<4)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,ry=Math.atan2(tx,tz)-Math.PI/2

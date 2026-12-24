@@ -209,6 +209,7 @@ int addMaterial(Scene& s,const float f[10],const int maps[3],uint32_t flags,cons
   {size_t a=info.find("\"gain\":");if(a!=std::string::npos)m.gain=(float)atof(info.c_str()+a+7);}
   auto num=[&](const char* k,float& v){std::string key=std::string("\"")+k+"\":";size_t a=info.find(key);if(a!=std::string::npos)v=(float)atof(info.c_str()+a+key.size());};
   num("winBays",m.winBays);num("winStoreys",m.winStoreys);num("winLit",m.winLit);num("winBlind",m.winBlind);num("winDepth",m.winDepth);
+  if(getenv("TP_MATLIST"))fprintf(stderr,"mat %d %.2f %.2f %.2f map %d %s\n",(int)s.materials.size(),m.color.x,m.color.y,m.color.z,m.map,info.c_str());
   s.materials.push_back(m);
   return (int)s.materials.size()-1;
 }
