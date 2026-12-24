@@ -34,7 +34,7 @@ export async function gather(){
     }
     small.set(t,r);return r
   }
-  const pos:number[]=[],alb:number[]=[]
+  const pos:number[]=[],alb:number[]=[],emi:number[]=[]
   const m4=new T.Matrix4(),im=new T.Matrix4(),a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3()
   const lo={u:GI.u0-120,v:GI.v0-120},hi={u:GI.u0+GI.nu*GI.pu+120,v:GI.v0+GI.nv*GI.pv+120}
   world.traverse(o=>{
@@ -45,6 +45,9 @@ export async function gather(){
     const tex=texPix(m.map)
     const base=m.color??new T.Color(1,1,1)
     const metalLoss=1-.5*(m.metalness??0)
+    // what a surface gives off by itself (the platform lights, the blue skylight), in the
+    // renderer's units as it adds it; night-only lamps are off in these daytime bakes
+    const em=m.emissive&&!m.userData.lamp&&!m.emissiveMap?m.emissive.clone().multiplyScalar(m.emissiveIntensity??1):null
     const count=o instanceof T.InstancedMesh?o.count:1
     for(let inst=0;inst<count;inst++){
       m4.copy(o.matrixWorld)
@@ -71,9 +74,10 @@ export async function gather(){
         if(winter&&(m.metalness??0)<.5){const nY=new T.Vector3().subVectors(b,a).cross(new T.Vector3().subVectors(c,a)).normalize().y
           if(nY>.6){const k=m.userData.cleared?.4:.85;r+=(.85-r)*k;gg+=(.87-gg)*k;bb+=(.9-bb)*k}}
         alb.push(Math.min(.9,r*metalLoss),Math.min(.9,gg*metalLoss),Math.min(.9,bb*metalLoss))
+        emi.push(em?em.r:0,em?em.g:0,em?em.b:0)
       }
     }
   })
-  return {pos:new Float32Array(pos),alb:new Float32Array(alb)}
+  return {pos:new Float32Array(pos),alb:new Float32Array(alb),emi:new Float32Array(emi)}
 }
 export { GI, D, N } from '../world/frame'

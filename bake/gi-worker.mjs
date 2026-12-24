@@ -3,13 +3,17 @@ import { workerData, parentPort } from 'node:worker_threads'
 import * as T from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
 
-const {pos,alb,sky,skyW,skyH,P,out,prev,counter}=workerData
-const position=new Float32Array(pos),albedo=new Float32Array(alb),skyRGB=new Float32Array(sky)
+const {pos,alb,emi,sky,skyW,skyH,P,out,prev,counter}=workerData
+const position=new Float32Array(pos),albedo=new Float32Array(alb),emission=new Float32Array(emi),skyRGB=new Float32Array(sky)
 const result=new Float32Array(out),first=prev?new Float32Array(prev):null
 const next=new Int32Array(counter)
 const geo=new T.BufferGeometry()
 geo.setAttribute('position',new T.BufferAttribute(position,3))
 const bvh=new MeshBVH(geo,{maxLeafSize:8})
+// the BVH gives the (non-indexed) geometry an index and reorders it: map a hit's faceIndex back
+// to the triangle's own number (its first vertex / 3) to read its albedo
+const order=geo.index.array
+const triOf=f=>order[f*3]/3
 const {nu,nv,ny,pu,pv,py,u0,v0,y0,D,N,sun,sunE,skyGain,uSun,elevSun,rays,pass,ambient}=P
 const toWorld=(u,v)=>[u*D[0]+v*N[0],u*D[1]+v*N[1]]
 // Face axes in world space: +v, -v, +y, -y, +u, -u.
@@ -85,7 +89,7 @@ for(;;){
       let L
       if(!hit||hit.distance>900){L=d[1]>0?skyAt(d):[ambient[0]*.3,ambient[1]*.3,ambient[2]*.3]}
       else{
-        const tri=hit.faceIndex,fn=hit.face.normal
+        const tri=triOf(hit.faceIndex),fn=hit.face.normal
         let n=[fn.x,fn.y,fn.z]
         if(n[0]*d[0]+n[1]*d[1]+n[2]*d[2]>0){
           // A back face close by: this probe sits inside something.
@@ -98,7 +102,7 @@ for(;;){
         if(ndl>0&&!shadowed(p,n))E=[sunE[0]*ndl,sunE[1]*ndl,sunE[2]*ndl]
         const ind=pass>1?probeAt(p[0]+n[0]*.3,p[1]+n[1]*.3,p[2]+n[2]*.3,n):null
         const amb=ind?[ind[0]*Math.PI,ind[1]*Math.PI,ind[2]*Math.PI]:ambient
-        L=[0,1,2].map(q=>albedo[tri*3+q]/Math.PI*(E[q]+amb[q]))
+        L=[0,1,2].map(q=>albedo[tri*3+q]/Math.PI*(E[q]+amb[q])+emission[tri*3+q])
       }
       acc[f*3]+=L[0];acc[f*3+1]+=L[1];acc[f*3+2]+=L[2]
     }

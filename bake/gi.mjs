@@ -18,7 +18,7 @@ await build({entryPoints:[resolve(here,'gi-entry.ts')],bundle:true,platform:'nod
 const {gather}=await import(pathToFileURL(resolve(here,'.cache/gi.cjs')).href)
 const frame=await import(pathToFileURL(resolve(here,'.cache/gi.cjs')).href)
 const t0=Date.now(),log=s=>console.log(((Date.now()-t0)/1000).toFixed(1)+'s',s)
-const {pos,alb}=await gather()
+const {pos,alb,emi}=await gather()
 log(`${pos.length/9} triangles`)
 
 // Sky panorama (RGBE) as floats.
@@ -36,7 +36,7 @@ for(let i=0;i<skyW*skyH;i++){
 const uSun=((at%skyW)+.5)/skyW
 let elevSun=(.5-(Math.floor(at/skyW)+.5)/skyH)*Math.PI
 const share=a=>{const s=new SharedArrayBuffer(a.byteLength);new Uint8Array(s).set(new Uint8Array(a.buffer,a.byteOffset,a.byteLength));return s}
-const posS=share(pos),albS=share(alb)
+const posS=share(pos),albS=share(alb),emiS=share(emi)
 const {GI:G}=frame
 const S0=SKY==="clear"?[-.852,.423,.31]:[-.45,.75,.48],sunL=Math.hypot(...S0),sun=S0.map(v=>v/sunL)
 // SEASON=winter: the overcast snow era (src/scene.cpp 'snow'), written to gi_winter.bin.
@@ -49,7 +49,7 @@ async function pass(n,prev){
   const out=new SharedArrayBuffer(total*18*4),counter=new SharedArrayBuffer(4)
   const W=cpus().length
   await Promise.all(Array.from({length:W},()=>new Promise((ok,bad)=>{
-    const w=new Worker(resolve(here,'gi-worker.mjs'),{workerData:{pos:posS,alb:albS,sky,skyW,skyH,P:{...P,pass:n},out,prev,counter}})
+    const w=new Worker(resolve(here,'gi-worker.mjs'),{workerData:{pos:posS,alb:albS,emi:emiS,sky,skyW,skyH,P:{...P,pass:n},out,prev,counter}})
     w.on('message',ok);w.on('error',bad)
   })))
   log(`pass ${n} done (${W} workers)`)
