@@ -103,7 +103,8 @@ struct DrawCtx {
   float alphaTest,opacity;
   float shadowPerDepth;  // half a pixel's footprint in shadow texels, per metre of depth
   float texelM;          // one shadow texel in metres
-  uint8_t dynamic;       // moving object (the train): no history reuse
+  uint8_t dynamic;       // a placed object (the train): no grime, snow
+  uint8_t dynBits;       // Frame::dyn for its pixels: 1 moving this frame, 2 standing still
   bool canopy=false;     // forest crowns on the aerial photo
   bool weather=false;    // grime and streaks of age (weatherK)
   float snow=0;bool cleared=false;   // winter: snow on surfaces facing up
@@ -692,11 +693,11 @@ void rasterTri(DrawCtx& c,const SV& v0,const SV& v1,const SV& v2) {
         if(c.additive){o[0]+=cr*op;o[1]+=cg*op;o[2]+=cb*op;}
         else{o[0]+=(cr-o[0])*op;o[1]+=(cg-o[1])*op;o[2]+=(cb-o[2])*op;}
         if(c.depthWrite&&op>.5f){depth[i]=q;dirtyRow[x/TILE]=1;}
-        if(c.dynamic)f.dyn[i]=1;
+        if(c.dynBits)f.dyn[i]|=c.dynBits;
       }else{
         o[0]=cr;o[1]=cg;o[2]=cb;
         depth[i]=q;dirtyRow[x/TILE]=1;
-        f.dyn[i]=c.dynamic;
+        f.dyn[i]=c.dynBits;
         if(!f.waterF.empty())f.waterF[i]=0;
         // For the AO pass: this pixel's indirect light (through the fog) and normal.
         if(!c.basic){
@@ -714,7 +715,7 @@ void rasterTri(DrawCtx& c,const SV& v0,const SV& v1,const SV& v2) {
 
 namespace {
 
-struct Item { int c; float d; Vec3 off; int slot; const float* xm=nullptr; };
+struct Item { int c; float d; Vec3 off; int slot; const float* xm=nullptr; uint8_t dyn=0; };   // dyn: Frame::dyn of its pixels
 
 // Camera-space position of a vertex (x,y pre-scaled by the focal lengths,
 // w = depth) and, when in front of the near plane, its screen position.
@@ -832,6 +833,7 @@ void drawBand(const View& V,Frame& f,int y0,int y1,DrawStats& st,long long* coun
     c.canopy=m.canopy;c.era=&e;c.pixM=2/(V.fy*H);
     c.win=m.winBays>0&&m.winStoreys>0&&!c.glass&&c.tex&&!g_nospec;c.winBays=m.winBays;c.winStoreys=m.winStoreys;c.winLit=m.winLit;c.winBlind=m.winBlind;c.winDepth=m.winDepth;
     c.dynamic=(it.xm||it.off.x!=0||it.off.y!=0||it.off.z!=0)?1:0;
+    c.dynBits=it.dyn?it.dyn:c.dynamic;
     c.metal=c.spec?m.metal:0;
     c.dbl=(m.flags&M_DOUBLE)!=0;
     c.gi=nullptr;
@@ -1214,6 +1216,7 @@ static void ambientOcclusion(const Frame::View& V,Frame& f) {
 // blinking. Elsewhere (disocclusion, the passing train) the history is
 // clipped to this frame's 3x3 neighbourhood so nothing smears.
 static void resolveTemporal(Frame& f) {
+  const uint8_t FRESH=64;   // histN flag: history restarted where a train uncovered the surface
   const int W=f.w,H=f.h;
   size_t n=(size_t)W*H*3;
   if(f.history.size()!=n||!f.prev.valid||f.histW.size()!=(size_t)W*H){
@@ -1265,6 +1268,14 @@ static void resolveTemporal(Frame& f) {
       float moving=std::clamp((motion-.25f)*2.f,0.f,1.f);
       // Did the previous frame see this same surface here?
       bool same=!f.dyn[i];
+      // Uncovered: a moving train was here in the last frame and has gone (fujiyoshida_honcho_wasm 0ac87b3).
+      // (Not round a standing train: the jitter moves its outline over a pixel back and forth.)
+      // Its history is the train, not this surface. Thin parts (a pantograph, the roof's wires,
+      // the AC units' edges) leave the neighbourhood of the reprojected point mostly on other
+      // surfaces, so the 3x3 depth test passed and the still-camera weights (up to 31/32, no
+      // neighbourhood bound) held a dark trail of them for seconds. Start a fresh running
+      // average there (FRESH): a single sample on an edge then does not linger under the 0.94 floor.
+      if(same&&(f.histDyn[(size_t)std::min(H-1,(int)(py+.5f))*W+std::min(W-1,(int)(px+.5f))]&1)){keep();newN[i]=1|FRESH;continue;}
       if(same){
         // any of the 3x3 history pixels round the reprojected point (a bar a pixel wide lands on
         // the neighbour as often as on the nearest pixel with the jitter)
@@ -1288,12 +1299,15 @@ static void resolveTemporal(Frame& f) {
       // (tokyo_platform_wasm 9967ff4).
       float keepW=.86f;
       if(same){
+        int xr=std::min(W-1,(int)(px+.5f)),yr=std::min(H-1,(int)(py+.5f));
+        const uint8_t hn=f.histN[(size_t)yr*W+xr];
+        const bool fresh=(hn&FRESH)!=0;
+        int nn=std::min(31,hn&(FRESH-1));
         if(motion<.2f){
-          int xr=std::min(W-1,(int)(px+.5f)),yr=std::min(H-1,(int)(py+.5f));
-          int nn=std::min(31,(int)f.histN[(size_t)yr*W+xr]);
-          keepW=std::max(.94f,nn/(nn+1.f));
+          keepW=fresh?nn/(nn+1.f):std::max(.94f,nn/(nn+1.f));
           newN[i]=(uint8_t)(nn+1);
-        }else{keepW=.94f;newN[i]=16;}
+        }else{keepW=fresh?std::min(.94f,nn/(nn+1.f)):.94f;newN[i]=16;}
+        if(fresh&&nn+1<16)newN[i]=(uint8_t)((nn+1)|FRESH);
       }
       // Catmull-Rom history fetch: bilinear would soften the picture a
       // little more on every frame while walking.
@@ -1350,7 +1364,7 @@ static void resolveTemporal(Frame& f) {
 // One view of the scene into f, rows [rowLo,rowHi). mirror: the camera reflected in the
 // water plane (a left-handed view: the winding flips; nothing under the water is drawn).
 static DrawStats renderView(const Scene& s,int ei,const Camera& cam0,Frame& f,const std::vector<CarInst>& cars,
-                            float time,bool mirror,int rowLo,int rowHi,float jx,float jy) {
+                            const std::vector<uint8_t>& carStill,float time,bool mirror,int rowLo,int rowHi,float jx,float jy) {
   DrawStats st;
   View V;
   Camera cam=cam0;
@@ -1386,7 +1400,7 @@ static DrawStats renderView(const Scene& s,int ei,const Camera& cam0,Frame& f,co
     return dot(nv-cam.pos,V.fwd)<=cam.farZ;
   };
   size_t total=0;
-  auto push=[&](int ci,Vec3 mn,Vec3 mx,const float* xm){
+  auto push=[&](int ci,Vec3 mn,Vec3 mx,const float* xm,uint8_t dyn){
     const Cluster& cl=s.clusters[ci];
     const Material& mt=s.materials[cl.material];
     if(mirror&&mt.water)return;
@@ -1397,12 +1411,14 @@ static DrawStats renderView(const Scene& s,int ei,const Camera& cam0,Frame& f,co
     float d=dot(c,c);
     int slot=(int)V.base.size();
     V.base.push_back(total);total+=cl.v.size();
-    Item it{ci,d,{0,0,0},slot,xm};
+    Item it{ci,d,{0,0,0},slot,xm,dyn};
     if(mt.blend()){Vec3 m=(mn+mx)*.5f-cam.pos;it.d=dot(m,m);V.blended.push_back(it);}
     else V.opaque.push_back(it);
   };
-  for(int ci:V.e->clusters){const Cluster& cl=s.clusters[ci];push(ci,cl.bmin,cl.bmax,nullptr);}
-  for(const CarInst& ci:cars){
+  for(int ci:V.e->clusters){const Cluster& cl=s.clusters[ci];push(ci,cl.bmin,cl.bmax,nullptr,0);}
+  for(size_t cn=0;cn<cars.size();cn++){
+    const CarInst& ci=cars[cn];
+    const uint8_t dyn=cn<carStill.size()&&carStill[cn]?2:1;
     if(ci.model<0||ci.model>=(int)V.e->modelClusters.size())continue;
     const float* m=ci.m;
     for(int k:V.e->modelClusters[ci.model]){
@@ -1413,7 +1429,7 @@ static DrawStats renderView(const Scene& s,int ei,const Camera& cam0,Frame& f,co
         Vec3 p{m[0]*bx+m[1]*by+m[2]*bz+m[3],m[4]*bx+m[5]*by+m[6]*bz+m[7],m[8]*bx+m[9]*by+m[10]*bz+m[11]};
         mn={std::min(mn.x,p.x),std::min(mn.y,p.y),std::min(mn.z,p.z)};mx={std::max(mx.x,p.x),std::max(mx.y,p.y),std::max(mx.z,p.z)};
       }
-      push(k,mn,mx,m);
+      push(k,mn,mx,m,dyn);
     }
   }
   std::sort(V.opaque.begin(),V.opaque.end(),[](const Item& a,const Item& b){return a.d<b.d;});
@@ -1459,7 +1475,13 @@ DrawStats render(const Scene& s,int ei,const Camera& cam,Frame& f,const std::vec
   if(hasWater){
     f.waterF.assign((size_t)f.w*f.h,0.f);f.waterOff.assign((size_t)f.w*f.h*2,0);
   }else{f.waterF.clear();f.waterOff.clear();}
-  DrawStats st=renderView(s,ei,cam,f,cars,time,false,0,f.h,jx,jy);
+  // Which cars stand still since the last frame (the same model and transform at the same place
+  // in the list): their pixels keep Frame::dyn 2, the moving ones 1 (resolveTemporal).
+  std::vector<uint8_t> still(cars.size(),0);
+  for(size_t i=0;i<cars.size()&&i<f.lastCars.size();i++)
+    still[i]=cars[i].model==f.lastCars[i].model&&!std::memcmp(cars[i].m,f.lastCars[i].m,sizeof cars[i].m);
+  f.lastCars=cars;
+  DrawStats st=renderView(s,ei,cam,f,cars,still,time,false,0,f.h,jx,jy);
   if(hasWater){
     // Rows that show water: the reflection pass draws only those (plus the ripple's reach).
     int y0=f.h,y1=0;
@@ -1468,7 +1490,7 @@ DrawStats render(const Scene& s,int ei,const Camera& cam,Frame& f,const std::vec
       Frame& M=*mirror;
       M.taa=false;M.resize(f.w,f.h);M.dyn.resize((size_t)f.w*f.h);
       int lo=std::max(0,y0-48),hi=std::min(f.h,y1+48);
-      DrawStats ms=renderView(s,ei,cam,M,cars,time,true,lo,hi,jx,jy);
+      DrawStats ms=renderView(s,ei,cam,M,cars,still,time,true,lo,hi,jx,jy);
       st.triangles+=ms.triangles;st.pixels+=ms.pixels;
       const int W=f.w,H=f.h;
       int nb=std::min(H,g_pool.threads()*2);
@@ -1676,6 +1698,7 @@ void tonemap(const Scene& s,int ei,Frame& f) {
     float target=std::clamp(std::log(.18f)-meter(f)+(E.aeBias+aeAdj)*.6931472f,std::log(.05f),std::log(6.f));
     if(f.evEra!=ei||f.frameNo==0){f.ev=target;f.evEra=ei;}
     else f.ev+=(target-f.ev)*.06f;
+    {static const char* fev=getenv("TP_EV");if(fev)f.ev=(float)atof(fev);}   // a fixed exposure (to compare renders)
     exposure=std::exp(f.ev);
   }
   const int W=f.w,H=f.h;

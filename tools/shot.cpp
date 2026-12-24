@@ -77,7 +77,23 @@ int main(int argc,char** argv) {
   tp::Frame f,mirror;f.resize(W,H);
   tp::DrawStats st;
   int frames=getenv("FRAMES")?atoi(getenv("FRAMES")):8;
-  for(int k=0;k<frames;k++)st=tp::render(scene,ei,cam,f,cars,&mirror,0);
+  // CARSEQ=<file>: the cars frame by frame (bake/timetable.mjs carseq): per frame a float n, then
+  // n x 13 floats; the frames run on through the warm-up (FRAMES) and SEQ. NOCARS=1: no cars.
+  std::vector<std::vector<tp::CarInst>> seq;
+  if(getenv("CARSEQ")){
+    auto c=readFile(getenv("CARSEQ"));const float* f=(const float*)c.data();size_t nf=c.size()/4,o=0;
+    while(o<nf){size_t n=(size_t)f[o++];std::vector<tp::CarInst> v(n);
+      for(size_t i=0;i<n;i++){v[i].model=(int)f[o+i*13];for(int k=0;k<12;k++)v[i].m[k]=f[o+i*13+1+k];}
+      o+=n*13;seq.push_back(std::move(v));}
+    printf("%zu car frames\n",seq.size());
+  }
+  if(getenv("NOCARS"))cars.clear();
+  int seqAt=0;
+  auto carsNow=[&]()->const std::vector<tp::CarInst>&{
+    if(seq.empty()||getenv("NOCARS"))return cars;
+    return seq[std::min((size_t)seqAt++,seq.size()-1)];
+  };
+  for(int k=0;k<frames;k++)st=tp::render(scene,ei,cam,f,carsNow(),&mirror,0);
   f.frameNo=0;
   if(getenv("TP_PIX")){int px,py;sscanf(getenv("TP_PIX"),"%d,%d",&px,&py);size_t i=(size_t)py*W+px;printf("pix %d,%d color %.3f %.3f %.3f depth %.4f amb %.3f %.3f %.3f ao %.2f water %.2f\n",px,py,f.color[i*3],f.color[i*3+1],f.color[i*3+2],f.depth[i],f.amb[i*3],f.amb[i*3+1],f.amb[i*3+2],f.ao[i],f.waterF.empty()?0:f.waterF[i]);}
   tp::tonemap(scene,ei,f);
@@ -90,9 +106,12 @@ int main(int argc,char** argv) {
     // SEQ=n: n more frames as the page draws them (TAA jitter), out_0.png .. : to compare for flicker
     int n=atoi(getenv("SEQ"));std::string base=argv[3];base=base.substr(0,base.rfind('.'));
     for(int k=0;k<n;k++){
-      tp::render(scene,ei,cam,f,cars,&mirror,0);tp::tonemap(scene,ei,f);
+      tp::render(scene,ei,cam,f,carsNow(),&mirror,0);tp::tonemap(scene,ei,f);
       for(size_t i=0;i<(size_t)W*H;i++){px[i*3]=f.rgba[i]&255;px[i*3+1]=(f.rgba[i]>>8)&255;px[i*3+2]=(f.rgba[i]>>16)&255;}
       stbi_write_png((base+"_"+std::to_string(k)+".png").c_str(),W,H,3,px.data(),W*3);
+      // DYNOUT=1: also the pixels that show a moving part this frame (white), base_k_dyn.png
+      if(getenv("DYNOUT")){std::vector<uint8_t> dm((size_t)W*H);for(size_t i=0;i<dm.size();i++)dm[i]=f.dyn[i]?255:0;
+        stbi_write_png((base+"_"+std::to_string(k)+"_dyn.png").c_str(),W,H,1,dm.data(),W);}
     }
   }
   lap("written");

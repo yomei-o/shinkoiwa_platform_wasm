@@ -241,6 +241,9 @@ struct Camera {
   float nearZ=.045f,farZ=9000;   // the ranges beyond the valley, as blue silhouettes
 };
 
+// A placed car: a model and its transform (world = R * local + t; row-major 3x4).
+struct CarInst { int model; float m[12]; };
+
 struct Frame {
   int w=0,h=0;
   std::vector<float> color;   // linear RGB
@@ -256,8 +259,8 @@ struct Frame {
   // previous frame reprojected through the depth.
   bool taa=true;
   std::vector<float> history,scratch,histW;   // histW: view depth of the history, 0 = sky
-  std::vector<uint8_t> dyn,histDyn;            // pixel shows the moving train
-  std::vector<uint8_t> histN;                  // frames averaged into the history (standing still)
+  std::vector<uint8_t> dyn,histDyn;            // pixel shows a train: 1 moving, 2 standing still (no history reuse either way)
+  std::vector<uint8_t> histN;                  // frames averaged into the history (standing still); +64: restarted behind a train
   // The river: per pixel the mirror's weight (0 = not water) and the ripple's shift of the lookup.
   std::vector<float> waterF;std::vector<int16_t> waterOff;
   int waterY0=0,waterY1=0;
@@ -265,13 +268,12 @@ struct Frame {
   struct View { Vec3 pos,right,up,back; float fx=1,fy=1,jx=0,jy=0; bool valid=false; } cur,prev;
   unsigned frameNo=0;
   float ev=0; int evEra=-1;    // auto exposure (log gain), smoothed over frames
+  std::vector<CarInst> lastCars;   // the cars of the last frame (which ones moved)
   void resize(int W,int H);
 };
 
 struct DrawStats { int clusters=0,triangles=0,setup=0,occluded=0; double ms=0; long long pixels=0,tested=0,vertices=0; };
 
-// A placed car: a model and its transform (world = R * local + t; row-major 3x4).
-struct CarInst { int model; float m[12]; };
 // Render one era with the cars into f.color (with the river's reflection drawn from the
 // mirrored camera into `mirror`, when given), then tone map into f.rgba.
 DrawStats render(const Scene& s,int era,const Camera& cam,Frame& f,const std::vector<CarInst>& cars,Frame* mirror,float time);

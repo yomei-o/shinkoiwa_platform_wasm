@@ -63,3 +63,14 @@ export function cars(t:number,out:string){
   const models=(['local','rapid','nex'] as const).flatMap(kind=>[false,true].map(cab=>({kind,cab})))
   writeFileSync(out,Buffer.from(carFloats(models as any,placeCars(tt,t)).buffer))
 }
+
+// node timetable.mjs carseq <t0> <n> <out> [fps]: the cars of n frames from time t0 (fps, default
+// 30), for build/native/shot CARSEQ=<out> (per frame: a float n, then n x 13 floats)
+export function carseq(t0:number,n:number,out:string,fps=30){
+  const osm=JSON.parse(readFileSync(resolve(__dirname,'../../assets/data/osm.json'),'utf8'))
+  const tt=timetable(lines(osm))
+  const models=(['local','rapid','nex'] as const).flatMap(kind=>[false,true].map(cab=>({kind,cab})))
+  const parts:Float32Array[]=[]
+  for(let k=0;k<n;k++){const f=carFloats(models as any,placeCars(tt,t0+k/fps));parts.push(new Float32Array([f.length/13]),f)}
+  writeFileSync(out,Buffer.concat(parts.map(p=>Buffer.from(p.buffer))))
+}
