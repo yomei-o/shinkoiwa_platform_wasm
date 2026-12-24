@@ -25,6 +25,9 @@ export const PLAT=RAIL+1.1        // platform top
 // for 10 cars, the rapid island (tracks 3, 4) for 15 cars, both ending at u ~ 98 on the Koiwa side.
 export const LOCAL_U=[-124,98] as const
 export const RAPID_U=[-224,98] as const
+// The local island runs on west of its 10-car berth, narrowing between tracks 1 and 2: the
+// Commons photo from the rapid platform (the start view) shows its canopy far ahead toward Tokyo.
+export const LOCAL_WEST=-185
 export const EDGE=1.62            // platform edge from the track's centre line
 // The stairs / escalators down to the concourse, in the middle of each island (u range).
 export const STAIR_U=[-31,-17] as const

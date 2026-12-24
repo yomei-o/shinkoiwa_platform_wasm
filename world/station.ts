@@ -14,13 +14,13 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Path } from './path'
 import type { Lines } from './osm'
-import { PLAT, RAIL, DECKY, CONC, EDGE, LOCAL_U, RAPID_U, STAIR_U, toTrack } from './frame'
+import { PLAT, RAIL, DECKY, CONC, EDGE, LOCAL_U, LOCAL_WEST, RAPID_U, STAIR_U, toTrack } from './frame'
 import { mat, canvasMat, random, paintPatina, concrete, FONT, floor, stairsZ, block, siding } from '../scene/kit'
 import { put, tube, flush, midFrame, fp, lbox, placeIn, type Acc, type Frame } from './common'
 
 type Island={name:'local'|'rapid',A:Path,B:Path,u0:number,u1:number,doors:'smart'|'panel',cars:number,
   color:string,code:string,num:string,prev:[string,string],next:[string,string],tracks:[number,number],
-  dest:[string,string]}
+  dest:[string,string],berth:[number,number]}
 
 // ---- materials
 const M=()=>({
@@ -47,6 +47,12 @@ const M=()=>({
   // the canopy steel: painted a warm grey-brown (the photo: beige girders, brownish underside)
   steel:mat(0x5a5046,{rough:.65,metal:.1}),
   girder:mat(0x7a6d5b,{rough:.65,metal:.05}),
+  // the local island's canopy, seen from the rapid platform in the photo: grimy dark grey-brown
+  // steel under a dark roof (only the sunlit fascia is light)
+  steelL:mat(0x3a3631,{rough:.7,metal:.1}),
+  girderL:mat(0x4a443d,{rough:.7,metal:.05}),
+  deckUnderL:siding('#2a2622',10,{roof:true}),
+  ladderL:mat(0x6c6e6c,{rough:.6,metal:.3}),
   steelLight:mat(0xa9aeaa,{rough:.5,metal:.3}),
   deckUnder:siding('#3a322a',10,{roof:true}),
   roofTop:mat(0xd9dad6,{rough:.5,metal:.3}),
@@ -207,6 +213,7 @@ const cabinetFace=(car:number)=>canvasMat(256,192,(c,w,h)=>{
 // itself is a separate see-through pane)
 const panelFrame=()=>mat(0xc6caca,{rough:.35,metal:.3})
 function island(I:Island,m:Mats,acc:Acc,g:T.Group){
+  if(I.name==='local')m={...m,steel:m.steelL,girder:m.girderL,deckUnder:m.deckUnderL,steelLight:m.ladderL}
   const {u0,u1}=I
   const [su0,su1]=STAIR_U
   const SW=2.35                 // half width of the stairwell (stairs + escalator)
@@ -233,7 +240,7 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     put(acc,m.edgeTile,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.25),Y+.003),fp(f,0,s*(edgeB(f)-.8),Y+.003)],.6))
     put(acc,m.tactile,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.8),Y+.004),fp(f,0,s*(edgeB(f)-1.2),Y+.004)],.4))
     // blue queue marks on the deck by each door opening (a pair of short lines, slanting)
-    {const n=I.cars,mid0=(u0+u1)/2
+    {const n=I.cars,mid0=(I.berth[0]+I.berth[1])/2
       for(let c=0;c<n;c++)for(const d of [-7.0,-2.35,2.35,7.0]){const u=mid0+(c-(n-1)/2)*20.5+d
         for(const e of [-1.0,1.0]){const f=midFrame(I.A,I.B,u+e),b0=s*(edgeB(f)-1.35),b1=s*(edgeB(f)-2.2)
           const g=new T.PlaneGeometry(.07,Math.abs(b1-b0));g.rotateX(-Math.PI/2);g.rotateY(e*.35)
@@ -261,15 +268,18 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     for(let b=-edgeB(f)+.2;b<=edgeB(f)-.2;b+=1.2)put(acc,m.steelLight,lbox(f,.05,1.1,.05,dir*-.2,b,Y+.55))
     for(const h of [.5,1.05])put(acc,m.steelLight,lbox(f,w-.4,.04,.04,dir*-.2,0,Y+h))
   }
-  const mid=(u0+u1)/2
+  const mid=(I.berth[0]+I.berth[1])/2   // the train's berth: doors, columns and furniture are laid out from its middle
   // ---- canopy (after the Commons photos): low and dark, a shallow butterfly roof on two rows
   // of columns, the underside crowded with steel: deep cross girders every 6 m with bracing
   // between them, purlins, a cable tray (a ladder) along each side, rows of lights; only a
   // narrow strip of blue skylight along the middle
   const cu0=u0+(I.name==='rapid'?10:6),cu1=u1-4
-  const colB=(f:Frame)=>Math.max(2.4,edgeB(f)-1.95)   // the column rows stand just inside the tactile strips
+  const colB=(f:Frame)=>Math.max(1.1,Math.min(2.4,edgeB(f)-.95),edgeB(f)-1.95)   // (on the narrow west tail of the local island, kept off the tactile strips)   // the column rows stand just inside the tactile strips
   const H0=3.45            // eaves girders (the column tops) over the platform
-  const roofY=(f:Frame,b:number)=>{const RW=edgeB(f)+.45;return Y+H0+.62+.3*Math.min(1,Math.abs(b)/RW)}
+  // the local island's roof stands higher over its eaves girders (the photo from the rapid
+  // platform: a deep, dark underside over the local platform, its girders and lights well below the sheets)
+  const RAISE=I.name==='local'?.9:0
+  const roofY=(f:Frame,b:number)=>{const RW=edgeB(f)+.45;return Y+H0+.62+RAISE+.3*Math.min(1,Math.abs(b)/RW)}
   const SK=1.35             // half width of the skylight (the photo: a wide bright lantern over the middle)
   const SKY_H=.4            // the lantern stands this much over the roof at its edge
   // roof sheets (underside dark corrugated, top light), both slopes
@@ -322,7 +332,7 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
       if(b1<b0)[b0,y0,b1,y1]=[b1,y1,b0,y0]
       const l=Math.hypot(b1-b0,y1-y0),g=new T.BoxGeometry(l,h,w);g.translate(0,-h/2,0);g.rotateZ(Math.atan2(y1-y0,b1-b0))
       put(acc,mm,placeIn(g,f,0,(b0+b1)/2,(y0+y1)/2))}
-    const mid0=(u0+u1)/2
+    const mid0=mid
     for(let u=mid0+Math.ceil((cu0+1-mid0)/3)*3;u<cu1-.5;u+=3){
       const f=midFrame(I.A,I.B,u),RW=edgeB(f)+.45,atCol=Math.abs(((u-mid0)%12+12)%12)<.5
       const h=atCol?.62:.46
@@ -409,6 +419,26 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     put(acc,m.vend,placeIn(new T.BoxGeometry(.95,1.83,.75),f,va*5.2,-.6,Y+.92,Math.PI/2))
     block(...rectVU(f,va*4.7,-.6,.8,2.0),Y-.5,Y+2)
   }
+  if(I.name==='local'){
+    // on the local island west of the berth's middle (the photo from the rapid platform): glazed
+    // waiting rooms on the centre line, aluminium frames, and drinks machines beside them
+    for(const [ua,len] of [[-150,8.4],[-126,10.8],[-104,7.2]] as [number,number][]){
+      const f=midFrame(I.A,I.B,ua+len/2),w=Math.min(2.6,2*(edgeB(f)-1.45)),H=2.55
+      if(w<1.2)continue
+      put(acc,m.pdGlass,lbox(f,w-.06,H-1.05,len-.06,0,0,Y+.95+(H-1.05)/2))
+      put(acc,m.pdGrey,lbox(f,w-.08,.9,len-.08,0,0,Y+.5))
+      for(let a=-len/2;a<=len/2+.01;a+=len/Math.round(len/1.2))for(const sb of [-1,1])put(acc,m.alu,lbox(f,.07,H,.07,a,sb*w/2,Y+H/2))
+      for(const a of [-len/2,len/2])put(acc,m.alu,lbox(f,w,H,.07,a,0,Y+H/2))
+      for(const sb of [-1,1])for(const hh of [.05,.95,H-.05])put(acc,m.alu,lbox(f,.08,.08,len,0,sb*w/2,Y+hh))
+      put(acc,m.white,lbox(f,w+.2,.14,len+.2,0,0,Y+H+.07))
+      put(acc,m.bench,lbox(f,.42,.05,len-1.2,0,0,Y+.43))
+      block(...rectVU(f,0,0,w+.1,len+.1),Y-.5,Y+3)
+      // two drinks machines at its west end
+      for(const k of [0,1]){const g=midFrame(I.A,I.B,ua-.7),bb=(k?.5:-.5)*Math.min(1,w/2)
+        put(acc,m.vend,placeIn(new T.BoxGeometry(.95,1.83,.75),g,-.1,bb,Y+.92,-Math.PI/2))}
+      block(...rectVU(midFrame(I.A,I.B,ua-.7),0,0,w,1),Y-.5,Y+2)
+    }
+  }
   {
     // the elevator (2017 / 2018): a glazed shaft east of the stairs
     const u=su1+7,f=midFrame(I.A,I.B,u)
@@ -485,7 +515,7 @@ function rectVU(f:Frame,a:number,b:number,wb:number,wa:number):[number,number,nu
 
 // ---- platform doors at the doors of a stopping train
 function platformDoors(I:Island,m:Mats,acc:Acc){
-  const mid=(I.u0+I.u1)/2,n=I.cars,doors=[-7.0,-2.35,2.35,7.0],OW=2.8
+  const mid=(I.berth[0]+I.berth[1])/2,n=I.cars,doors=[-7.0,-2.35,2.35,7.0],OW=2.8
   const opens:number[]=[]
   for(let c=0;c<n;c++)for(const d of doors)opens.push(mid+(c-(n-1)/2)*20.5+d)
   const cabs=new Map<number,T.Material>(),cabOf=(u:number)=>{const car=Math.max(1,Math.min(n,Math.round((u-mid)/20.5+(n-1)/2)+1));let c=cabs.get(car);if(!c){c=cabinetFace(car);cabs.set(car,c)}return c}
@@ -612,9 +642,9 @@ export function buildStation(L:Lines){
   const g=new T.Group(),acc:Acc=new Map(),m=M()
   const [t1,t2,t3,t4]=L.tracks
   const islands:Island[]=[
-    {name:'local',A:t1,B:t2,u0:LOCAL_U[0],u1:LOCAL_U[1],doors:'smart',cars:10,color:'#f2c51c',code:'JB',num:'25',
+    {name:'local',A:t1,B:t2,u0:LOCAL_WEST,u1:LOCAL_U[1],berth:[LOCAL_U[0],LOCAL_U[1]],doors:'smart',cars:10,color:'#f2c51c',code:'JB',num:'25',
       prev:['ひらい','Hirai'],next:['こいわ','Koiwa'],tracks:[1,2],dest:['秋葉原・新宿方面','小岩・船橋・千葉方面']},
-    {name:'rapid',A:t3,B:t4,u0:RAPID_U[0],u1:RAPID_U[1],doors:'panel',cars:15,color:'#1f4fa8',code:'JO',num:'23',
+    {name:'rapid',A:t3,B:t4,u0:RAPID_U[0],u1:RAPID_U[1],berth:[RAPID_U[0],RAPID_U[1]],doors:'panel',cars:15,color:'#1f4fa8',code:'JO',num:'23',
       prev:['きんしちょう','Kinshichō'],next:['いちかわ','Ichikawa'],tracks:[3,4],dest:['錦糸町・東京・横浜方面','船橋・津田沼・千葉方面']},
   ]
   for(const I of islands)island(I,m,acc,g)
