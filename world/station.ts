@@ -15,7 +15,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Path } from './path'
 import type { Lines } from './osm'
 import { PLAT, RAIL, DECKY, CONC, EDGE, LOCAL_U, RAPID_U, STAIR_U, toTrack } from './frame'
-import { mat, canvasMat, random, paintPatina, walkedAsphalt, concrete, FONT, floor, stairsZ, block, siding } from '../scene/kit'
+import { mat, canvasMat, random, paintPatina, concrete, FONT, floor, stairsZ, block, siding } from '../scene/kit'
 import { put, tube, flush, midFrame, fp, lbox, placeIn, type Acc, type Frame } from './common'
 
 type Island={name:'local'|'rapid',A:Path,B:Path,u0:number,u1:number,doors:'smart'|'panel',cars:number,
@@ -24,10 +24,18 @@ type Island={name:'local'|'rapid',A:Path,B:Path,u0:number,u1:number,doors:'smart
 
 // ---- materials
 const M=()=>({
-  asphalt:(()=>{const m=walkedAsphalt('#8d8c88');m.userData.weather=.2;return m})(),
+  // the platform deck: light-to-mid grey concrete paving (the photos), fine grain, a few
+  // patches and gum marks; a lighter band worn along the middle where people walk
+  asphalt:(()=>{const m=paving('#787772',11);m.userData.weather=.08;return m})(),
+  worn:(()=>{const m=paving('#83827d',12);m.userData.weather=.05;return m})(),
   coping:concrete('#bdbab2',false),
   white:mat(0xeeeeea,{rough:.7}),
-  tactile:canvasMat(64,64,(c,w,h)=>{c.fillStyle='#d9b021';c.fillRect(0,0,w,h);c.fillStyle='rgba(255,236,150,.55)';for(let y=4;y<h;y+=8)c.fillRect(0,y,w,2.5);c.fillStyle='rgba(90,70,10,.25)';for(let y=7;y<h;y+=8)c.fillRect(0,y,w,1.2)},{repeat:true,rough:.6}),
+  // tactile blocks: rows of raised dots on ochre tiles, the joints between 0.3 m tiles
+  tactile:canvasMat(128,128,(c,w,h)=>{c.fillStyle='#d4ad2e';c.fillRect(0,0,w,h)
+    for(let y=8;y<h;y+=16)for(let x=8;x<w;x+=16){c.fillStyle='rgba(255,238,160,.55)';c.beginPath();c.arc(x,y,4.2,0,7);c.fill();c.fillStyle='rgba(90,70,10,.3)';c.beginPath();c.arc(x+1,y+1.6,3.4,0,3.2);c.fill()}
+    c.fillStyle='rgba(70,55,10,.35)';c.fillRect(0,0,w,1.5);c.fillRect(0,0,1.5,h);paintPatina(c,w,h,{stains:.5,gum:.4,seed:8})},{repeat:true,rough:.6}),
+  edgeTile:canvasMat(128,128,(c,w,h)=>{c.fillStyle='#a9a8a2';c.fillRect(0,0,w,h);c.fillStyle='rgba(60,60,58,.25)';c.fillRect(0,0,w,1.5);c.fillRect(0,0,1.5,h);paintPatina(c,w,h,{stains:.6,gum:.5,seed:9})},{repeat:true,rough:.7}),
+  queue:mat(0x2a72d0,{rough:.5}),
   platFace:concrete('#a39f97',false),
   under:mat(0x2b2a28,{rough:.95}),
   column:canvasMat(64,256,(c,w,h)=>{c.fillStyle='#c4d1cd';c.fillRect(0,0,w,h);paintPatina(c,w,h,{stains:.6,streaks:.5,rust:.15,seed:5})},{repeat:true,rough:.55,metal:.15}),
@@ -71,6 +79,17 @@ const M=()=>({
     c.fillStyle='#c9ccd0';c.fillRect(18,320,w-36,90);c.fillStyle='#2b2f33';c.fillRect(40,430,w-80,50)},{rough:.4,glow:.25}),
 })
 type Mats=ReturnType<typeof M>
+function paving(tone:string,seed:number){
+  return canvasMat(512,512,(c,w,h)=>{
+    c.fillStyle=tone;c.fillRect(0,0,w,h)
+    const r=random(seed)
+    for(let i=0;i<26000;i++){const v=r();c.fillStyle=v<.5?`rgba(0,0,0,${.03+r()*.06})`:`rgba(255,255,255,${.03+r()*.05})`;c.fillRect(r()*w,r()*h,1+r()*1.6,1+r()*1.6)}
+    // soft cloudy tone variation of the poured surface
+    for(let i=0;i<40;i++){const x=r()*w,y=r()*h,rr=30+r()*90,g=c.createRadialGradient(x,y,0,x,y,rr),k=r()<.5
+      g.addColorStop(0,k?`rgba(40,40,42,${.04+r()*.05})`:`rgba(235,235,230,${.04+r()*.05})`);g.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=g;c.fillRect(x-rr,y-rr,2*rr,2*rr)}
+    paintPatina(c,w,h,{stains:.5,cracks:.35,gum:.8,seed})
+  },{repeat:true,rough:.8})
+}
 
 // ---- ribbons along the island: at each u, two points from the island's frame
 function ribbon(I:Island,u0:number,u1:number,step:number,pts:(f:Frame,u:number)=>[T.Vector3,T.Vector3],tile=2,both:boolean|'down'=true){
@@ -159,16 +178,32 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   const SW=2.35                 // half width of the stairwell (stairs + escalator)
   const Y=PLAT
   // ---- the deck: asphalt, with the stairwell left open
-  const full=(f:Frame):[T.Vector3,T.Vector3]=>[fp(f,0,-edgeB(f)+.25,Y),fp(f,0,edgeB(f)-.25,Y)]
-  put(acc,m.asphalt,ribbon(I,u0,su0,2,full,3))
-  put(acc,m.asphalt,ribbon(I,su1,u1,2,full,3))
-  put(acc,m.asphalt,ribbon(I,su0,su1,1,f=>[fp(f,0,-edgeB(f)+.25,Y),fp(f,0,-SW,Y)],3))
-  put(acc,m.asphalt,ribbon(I,su0,su1,1,f=>[fp(f,0,SW,Y),fp(f,0,edgeB(f)-.25,Y)],3))
+  // in strips about 0.8 m wide: the renderer lights per vertex (sky visibility, indirect
+  // light), so the deck needs vertices across it, not just at the bright edges
+  const deck=(a:number,b:number,step:number,lo:(f:Frame)=>number,hi:(f:Frame)=>number)=>{
+    const n=8
+    for(let k=0;k<n;k++)put(acc,m.asphalt,ribbon(I,a,b,step,f=>{const l=lo(f),h=hi(f);return [fp(f,0,l+(h-l)*k/n,Y),fp(f,0,l+(h-l)*(k+1)/n,Y)]},3))
+  }
+  deck(u0,su0,2,f=>-edgeB(f)+.25,f=>edgeB(f)-.25)
+  deck(su1,u1,2,f=>-edgeB(f)+.25,f=>edgeB(f)-.25)
+  deck(su0,su1,1,f=>-edgeB(f)+.25,()=>-SW)
+  deck(su0,su1,1,()=>SW,f=>edgeB(f)-.25)
+  for(const [a,b] of [[u0+2,su0-.3],[su1+.3,u1-2]] as [number,number][])
+    for(let k=0;k<4;k++)put(acc,m.worn,ribbon(I,a,b,2,f=>{const w=Math.max(.3,Math.min(1.7,edgeB(f)-2.6));return [fp(f,0,-w+w*k/2,Y+.002),fp(f,0,-w+w*(k+1)/2,Y+.002)]},3))
   for(const s of [-1,1]){
     // coping and the white edge line, the yellow tactile strip inside the doors
     put(acc,m.coping,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y),fp(f,0,s*(edgeB(f)-.25),Y)],1))
     put(acc,m.white,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.05),Y+.003),fp(f,0,s*(edgeB(f)-.15),Y+.003)],1))
-    put(acc,m.tactile,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.95),Y+.004),fp(f,0,s*(edgeB(f)-1.25),Y+.004)],.3))
+    // the strip between the doors and the tactile blocks in lighter grey tiles, then the tactile
+    // blocks (0.4 m: dotted, the inner line at the platform side)
+    put(acc,m.edgeTile,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.25),Y+.003),fp(f,0,s*(edgeB(f)-.8),Y+.003)],.6))
+    put(acc,m.tactile,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.8),Y+.004),fp(f,0,s*(edgeB(f)-1.2),Y+.004)],.4))
+    // blue queue marks on the deck by each door opening (a pair of short lines, slanting)
+    {const n=I.cars,mid0=(u0+u1)/2
+      for(let c=0;c<n;c++)for(const d of [-7.0,-2.35,2.35,7.0]){const u=mid0+(c-(n-1)/2)*20.5+d
+        for(const e of [-1.0,1.0]){const f=midFrame(I.A,I.B,u+e),b0=s*(edgeB(f)-1.35),b1=s*(edgeB(f)-2.2)
+          const g=new T.PlaneGeometry(.07,Math.abs(b1-b0));g.rotateX(-Math.PI/2);g.rotateY(e*.35)
+          put(acc,m.queue,placeIn(g,f,0,(b0+b1)/2,Y+.005))}}}
     // the edge face, the lip's underside and the dark recess under the platform
     put(acc,m.platFace,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y),fp(f,0,s*edgeB(f),Y-.3)],1,true))
     put(acc,m.under,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y-.3),fp(f,0,s*(edgeB(f)-.6),Y-.3)],1))

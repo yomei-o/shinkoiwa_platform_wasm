@@ -486,22 +486,24 @@ export function timetable(L:Lines):{runs:Run[],period:number}{
     const v=kind==='rapid'?25:16,vm=kind==='rapid'?25:22
     runs.push({kind,path,y:y(path),cars,len:20,gap:.5,head:stopping(80,sStop,path.len-40,v,.9,tArr,dwell,vm)})
   }
-  // at t = 0: a rapid standing at track 4 (leaves at 22 s) and a local at track 2 (leaves at 12 s);
-  // a rapid comes in at track 3 (stops at 40 s), a local at track 1 (62 s)
-  add('rapid',3,1,15,-18,40)
+  // at t = 0: a rapid standing at track 3 (leaves at 22 s) and a local at track 2 (leaves at 12 s);
+  // a rapid comes in at track 4 (stops at 40 s), a local at track 1 (62 s). Track 4 is left
+  // clear at the start, so the low sun from the north-west falls across the platform as in
+  // the photo
+  add('rapid',2,-1,15,-18,40)
   add('local',1,1,10,-20,32)
-  add('rapid',2,-1,15,40,32)
+  add('rapid',3,1,15,40,32)
   add('local',0,-1,10,62,30)
   // the followers, half a period later (the rapids as 11 cars, stopping toward the Chiba end)
   for(const r of [...runs]){const h=r.head,cars=r.kind==='rapid'?11:r.cars
     const shift=r.kind==='rapid'?(r.path===TR[3]?1:-1)*(15-11)*20.5/2:0
     runs.push({...r,cars,head:(t:number)=>{const v=h(t-period/2);return v===null?null:v+shift}})}
   // the airport limited express (N'EX-like, 6 + 6 cars) runs through track 4 without stopping,
-  // at about 120 km/h, between the rapid that leaves at 22 s and the next one (in at 102 s);
-  // it passes the start view about a minute after the page opens (bake/timetable.mjs checks it)
-  {
+  // at about 120 km/h, twice a period, each time between two rapids on track 4: just after the
+  // page opens and again about two minutes later (bake/timetable.mjs checks it)
+  for(const t0 of NEX_T){
     const P=TR[3],v=NEX_V,cars=12,splitGap=2*NEX_NOSE,total=cars*20.5+splitGap
-    const sMid=L.mids[3],t0=Number((globalThis as any).process?.env?.NEX_T??NEX_T)
+    const sMid=L.mids[3]
     runs.push({kind:'nex',path:P,y:y(P),cars,len:20,gap:.5,split:6,splitGap,
       head:(t:number)=>{const s=sMid+v*(t-t0);return s<80||s-total>P.len+50?null:s}})
   }
@@ -509,8 +511,8 @@ export function timetable(L:Lines):{runs:Run[],period:number}{
 }
 
 // The N'EX-like train: its speed (m/s), when its front passes the rapid platform's middle (s,
-// timetable time), and its nose length (m, past the end of the body)
-export const NEX_V=33.3,NEX_T=56,NEX_NOSE=3.4
+// timetable time; the page starts at -30), and its nose length (m, past the end of the body)
+export const NEX_V=33.3,NEX_T=[-14,110],NEX_NOSE=3.4
 // the arc lengths [rear, front] a run's train covers at time t (not wrapped), or null
 export function runSpan(r:Run,t:number):[number,number]|null{
   const h=r.head(t);if(h===null)return null
