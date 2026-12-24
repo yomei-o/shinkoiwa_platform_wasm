@@ -80,7 +80,7 @@ inline Sample sampleTex(const Texture& t,float u,float v,float lod) {
 }
 
 // Varyings, all divided by w before interpolation.
-enum { A_U,A_V,A_AR,A_AG,A_AB,A_DR,A_DG,A_DB,A_EM,A_LX,A_LY,A_LZ,A_WX,A_WY,A_WZ,NA };
+enum { A_U,A_V,A_AR,A_AG,A_AB,A_DR,A_DG,A_DB,A_EM,A_LX,A_LY,A_LZ,A_WX,A_WY,A_WZ,A_OC,NA };
 
 // Screen x,y, q=1/w and the source vertex (world position = vertex + offset).
 struct SV { float x,y,q; const Vtx* v; };
@@ -116,7 +116,13 @@ struct DrawCtx {
   bool spec=false;
   float rough=1,alpha2=1;
   Vec3 f0,cam;
+  bool dbl=false;        // two-sided material
+  float metal=0;         // per pixel, a metal's reflection takes the texture's tint
   const Era* era=nullptr;
+  // The cars are lit once, under an open sky (scene.cpp). Where they stand, the baked probes
+  // say how much of that light really arrives (under the canopy, beside the platform):
+  // vertexAttrs scales their ambient light by probe / open sky, and the reflections by the same.
+  const GIGrid* gi=nullptr;float gdx=1,gdz=0;
   int y0,y1;            // band rows
   uint8_t* tileDirty;
   int tilesW;
@@ -288,6 +294,13 @@ inline void vertexAttrs(const DrawCtx& c,const Vtx& v,float q,float* a) {
   // Normal offset: lift the lookup off the surface by about the filter
   // footprint, so the soft PCF taps never land inside the receiver itself.
   Vec3 n=xfDir(c.xm,octDecode(v.nrm));
+  if(c.xm&&!c.basic){
+    // a placed car: the sun's angle with its normal as it stands now (scene.cpp left it out)
+    float ndl=dot(n,c.era->sun);
+    if(c.dbl)ndl=std::fabs(ndl)*(ndl>0?1:.55f);
+    ndl=std::max(0.f,ndl);
+    a[A_DR]*=ndl;a[A_DG]*=ndl;a[A_DB]*=ndl;
+  }
   float off=(1.2f+std::max(.8f,c.shadowPerDepth/q))*c.texelM;
   Vec3 P=xfPoint(c,v.x,v.y,v.z);
   float x=P.x+n.x*off,y=P.y+n.y*off,z=P.z+n.z*off;
@@ -295,6 +308,21 @@ inline void vertexAttrs(const DrawCtx& c,const Vtx& v,float q,float* a) {
   a[A_LY]=(m[4]*x+m[5]*y+m[6]*z+m[7])*q;
   a[A_LZ]=(m[8]*x+m[9]*y+m[10]*z+m[11])*q;
   a[A_WX]=P.x*q;a[A_WY]=P.y*q;a[A_WZ]=P.z*q;
+  float oc=1;
+  if(c.gi){
+    float in;
+    Vec3 g=c.gi->sample(P,n,c.gdx,c.gdz,in);
+    if(in>0){
+      const Vec3* O=c.era->openIrr;
+      float wx=n.x*n.x,wy=n.y*n.y,wz=n.z*n.z;
+      Vec3 o=O[n.x>=0?0:1]*wx+O[n.y>=0?2:3]*wy+O[n.z>=0?4:5]*wz;
+      auto rt=[&](float gg,float oo){return std::clamp(gg/std::max(1e-4f,oo),.04f,1.1f);};
+      float kr=1+(rt(g.x,o.x)-1)*in,kg=1+(rt(g.y,o.y)-1)*in,kb=1+(rt(g.z,o.z)-1)*in;
+      a[A_AR]*=kr;a[A_AG]*=kg;a[A_AB]*=kb;
+      oc=kr*.2126f+kg*.7152f+kb*.0722f;
+    }
+  }
+  a[A_OC]=oc*q;
 }
 
 void rasterTri(DrawCtx& c,const SV& v0,const SV& v1,const SV& v2) {
@@ -521,7 +549,12 @@ void rasterTri(DrawCtx& c,const SV& v0,const SV& v1,const SV& v2) {
               float kk=(.35f+.65f*std::pow(1-NdV,4.f))*pane;
               cr=cr*(1-.85f*pane)+env.x*kk*tint.x;cg=cg*(1-.85f*pane)+env.y*kk*tint.y;cb=cb*(1-.85f*pane)+env.z*kk*tint.z;
             }else{
-            cr+=env.x*rw*(c.f0.x+(1-c.f0.x)*fw);cg+=env.y*rw*(c.f0.y+(1-c.f0.y)*fw);cb+=env.z*rw*(c.f0.z+(1-c.f0.z)*fw);
+            // a metal mirrors in its own colour (F0 = its albedo, the texture's too); a car's
+            // reflection is darkened where the probes say the sky is hidden (the canopy)
+            Vec3 F=c.f0;
+            if(c.metal>0)F={.04f+(F.x*r-.04f)*c.metal,.04f+(F.y*g-.04f)*c.metal,.04f+(F.z*b-.04f)*c.metal};
+            if(c.gi){float oc=std::clamp(a[A_OC]*w,0.f,1.f);env=env*(oc*oc);}
+            cr+=env.x*rw*(F.x+(1-F.x)*fw);cg+=env.y*rw*(F.y+(1-F.y)*fw);cb+=env.z*rw*(F.z+(1-F.z)*fw);
             }
           }
           if(sh>0){
@@ -797,6 +830,11 @@ void drawBand(const View& V,Frame& f,int y0,int y1,DrawStats& st,long long* coun
     c.canopy=m.canopy;c.era=&e;c.pixM=2/(V.fy*H);
     c.win=m.winBays>0&&m.winStoreys>0&&!c.glass&&c.tex&&!g_nospec;c.winBays=m.winBays;c.winStoreys=m.winStoreys;c.winLit=m.winLit;c.winBlind=m.winBlind;c.winDepth=m.winDepth;
     c.dynamic=(it.xm||it.off.x!=0||it.off.y!=0||it.off.z!=0)?1:0;
+    c.metal=c.spec?m.metal:0;
+    c.dbl=(m.flags&M_DOUBLE)!=0;
+    c.gi=nullptr;
+    static const bool noCarGI=getenv("TP_NOCARGI")!=nullptr;
+    if(it.xm&&s.gi.ok&&!c.basic&&!noCarGI){c.gi=&s.gi;c.gdx=s.view[0];c.gdz=s.view[1];}
     c.snow=(!c.basic&&!c.blend&&!c.dynamic&&m.metal<.5f&&!m.indoor&&!m.canopy&&m.emissive.x+m.emissive.y+m.emissive.z<=0)?e.snow:0;c.cleared=m.cleared;
     c.weather=!m.organic&&!m.canopy&&!m.indoor&&!c.basic&&!c.blend&&!c.dynamic&&m.emissive.x+m.emissive.y+m.emissive.z<=0&&!g_noweather;
     c.y0=y0;c.y1=y1;c.tileDirty=dirty.data();c.tilesW=tilesW;c.counters=counters;

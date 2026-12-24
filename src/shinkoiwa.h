@@ -160,6 +160,9 @@ struct Era {
   float lift=1;             // scales the cool lift of the darks
   Vec3 shadowTint{.94f,.98f,1.06f},lightTint{1.05f,1.f,.93f};
   Vec3 indoor{0,0,0};       // room lights, added to indoor materials
+  // the open-sky light (sky + ground, no occlusion) on the six world axes (+x -x +y -y +z -z):
+  // what the cars' vertices are lit with (scene.cpp); render.cpp divides the baked probes by it
+  Vec3 openIrr[6];
   bool lampsOn=false;
   Sky sky;
   Shadow shadow;

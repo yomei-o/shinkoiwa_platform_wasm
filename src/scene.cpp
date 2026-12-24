@@ -701,6 +701,9 @@ void finishScene(Scene& s) {
     e.skyUp=skyUp;
     Vec3 occluded=ground*.75f+skyUp*.04f;
     fprintf(stderr,"era %s: sky %.3f %.3f %.3f ground %.3f %.3f %.3f\n",e.name.c_str(),skyUp.x,skyUp.y,skyUp.z,ground.x,ground.y,ground.z);
+    // the cars' light: the open sky on the six axes (render.cpp scales it by the probes)
+    {const Vec3 ax[6]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+      for(int a=0;a<6;a++){Vec3 r=ground*((1-ax[a].y)*.5f);for(int k=0;k<K;k++){float c=dot(ax[a],dirs[k]);if(c>0)r=r+L[k]*(c*2.f/K);}e.openIrr[a]=r;}}
     std::vector<int> list=e.clusters;
     for(auto& mc:e.modelClusters)list.insert(list.end(),mc.begin(),mc.end());
     const bool useGI=s.gi.ok&&!getenv("TP_NOGI");   // the GI file loaded is baked for this season
@@ -745,13 +748,19 @@ void finishScene(Scene& s) {
           if(dbl)rad=mat.organic?irr(n)*.85f+irr(n*-1)*.3f:(rad+irr(n*-1))*.5f;
           if(mat.indoor)rad=rad+e.indoor;
           float gloss=1-mat.rough*.75f;
-          amb=diffuse*rad+f0*rad*gloss;
+          // the sheen of the sky in it; smooth surfaces mirror the sky per pixel instead
+          // (render.cpp: the same share rw), so it is not counted twice
+          float rw=(mat.rough<.62f||mat.metal>.3f)?std::clamp((.35f-std::max(.06f,mat.rough))*4.f,0.f,1.f)*.8f:0.f;
+          amb=diffuse*rad+f0*rad*(gloss*(1-rw));
           // curtain walls: the vertex keeps the glass's own tone under an open sky (render.cpp
           // reads the tint back from it and adds the reflections per pixel)
           if(glassMat)amb=albedo*skyUp*.5f;
           float ndl=dot(n,e.sun);
           if(dbl)ndl=std::fabs(ndl)*(ndl>0?1:.55f);
           ndl=std::max(0.f,ndl);
+          // a car turns as it runs: its sun term is kept without the angle, and render.cpp
+          // (vertexAttrs) applies the angle with the normal as the car is placed
+          if(cl.model>=0)ndl=1;
           dir=e.sunPower*diffuse*(ndl/3.14159265f);
           if(mat.gain!=1){amb=amb*mat.gain;dir=dir*mat.gain;}
         }
