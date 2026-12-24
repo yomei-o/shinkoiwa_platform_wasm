@@ -62,8 +62,8 @@ const M=()=>({
   benchFrame:mat(0x9ea3a3,{rough:.4,metal:.6}),
   room:(()=>{const m=canvasMat(256,256,(c,w,h)=>{c.fillStyle='#f1f0eb';c.fillRect(0,0,w,h);for(let x=0;x<w;x+=64){c.fillStyle='rgba(0,0,0,.08)';c.fillRect(x,0,2,h)}paintPatina(c,w,h,{stains:.4,streaks:.3,seed:66})},{repeat:true,rough:.6});m.userData.weather=.06;return m})(),
   // platform doors
-  pdWhite:(()=>{const m=mat(0xdcdfde,{rough:.35,metal:.25});m.userData.clean=true;m.userData.weather=.04;return m})(),
-  pdCap:(()=>{const m=mat(0xeceeed,{rough:.3,metal:.3});m.userData.clean=true;return m})(),
+  pdWhite:(()=>{const m=mat(0xf2f3f1,{rough:.4,metal:.02});m.userData.clean=true;m.userData.weather=.04;return m})(),
+  pdCap:(()=>{const m=mat(0xf6f6f4,{rough:.35,metal:.05});m.userData.clean=true;return m})(),
   pdGlass:(()=>{const m=mat(0xa8bcc0,{opacity:.28,rough:.05,metal:.4});m.side=T.DoubleSide;m.userData.clean=true;return m})(),
   pdGrey:mat(0xb9bcbc,{rough:.4,metal:.3}),
   pdBlue:mat(0x2457b0,{rough:.4}),
@@ -202,7 +202,7 @@ const cabinetFace=(car:number)=>canvasMat(256,192,(c,w,h)=>{
   // the number plate (white, black text) and two pictogram stickers
   c.fillStyle='#fafaf8';c.fillRect(w*.7,44,58,30);c.fillStyle='#1e1e1e';c.font=`700 20px ${FONT}`;c.textAlign='center';c.fillText(String(car),w*.7+16,66);c.font=`600 11px ${FONT}`;c.fillText('号車',w*.7+42,64)
   for(let k=0;k<3;k++){c.fillStyle='#f4f4f2';c.fillRect(w*.7+k*20,80,17,22);c.fillStyle=k===1?'#d23a2c':'#c0563a';c.beginPath();c.arc(w*.7+k*20+8.5,90,5.5,0,7);c.fill()}
-  paintPatina(c,w,h,{stains:.25,streaks:.25,seed:20+car})},{rough:.35,metal:.25})
+  paintPatina(c,w,h,{stains:.25,streaks:.25,seed:20+car})},{rough:.35,metal:.08})
 // the fixed panels and the leaves: pale grey with a big window framed in dark grey (the window
 // itself is a separate see-through pane)
 const panelFrame=()=>mat(0xc6caca,{rough:.35,metal:.3})
