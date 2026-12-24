@@ -6,7 +6,12 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Ground } from './ground'
 import type { OsmBuilding } from './osm'
-import { paintPatina, random } from '../scene/kit'
+import { paintPatina, random, FONT } from '../scene/kit'
+import { D } from './frame'
+
+// Toward the railway (the line through the station along D): the side of a building that faces
+// the platforms carries its signs (Shin-Koiwa; the Ochanomizu code faced a fixed view point)
+const viewVec=(x:number,z:number)=>{const t=x*D.x+z*D.z;return [t*D.x-x,t*D.z-z]}
 import { facadeTex, winData, MODULE, FKINDS, type FKind } from './facade'
 
 function ringArea(r:[number,number][]){let s=0;for(let i=0;i<r.length-1;i++)s+=r[i][0]*r[i+1][1]-r[i+1][0]*r[i][1];return s/2}
@@ -48,25 +53,37 @@ function splitRow(b:OsmBuilding,ax:RiverAxis):OsmBuilding[]{
 
 // Facade textures: one tile = 4 bays x 4 storeys (u: 4 bays, v: 4 storeys).
 type Kind='glass'|'wood'|FKind
-// Vertical sign boards: eight in a strip, coloured boards with abstract white marks (like
-// lettering seen from afar, never real names).
+// Vertical sign boards: eight in a strip, coloured boards with generic words written down them
+// (the kinds of business round a station: never real names)
+const WORDS_V=['カラオケ','居酒屋','歯科','不動産','焼肉','学習塾','整骨院','ラーメン']
 function signMaterial(){
-  const c=document.createElement('canvas');c.width=512;c.height=256
-  const g=c.getContext('2d')!,r=random(77)
+  const c=document.createElement('canvas');c.width=512;c.height=512
+  const g=c.getContext('2d')!
   const cols=['#f2f0ea','#b8312a','#1f4f8a','#e8c330','#2f6a3c','#eeeeee','#d8641f','#3a3a3a']
   for(let i=0;i<8;i++){
     const x=i*64
-    g.fillStyle=cols[i];g.fillRect(x+3,2,58,252)
-    g.strokeStyle='rgba(0,0,0,.4)';g.lineWidth=3;g.strokeRect(x+4,3,56,250)
-    const ink=i===0||i===5||i===3?'#2a2a2a':'#f4f2ea'
-    g.fillStyle=ink
-    for(let y=18;y<236;y+=30){   // a 'character' per cell: a few strokes
-      const n=3+Math.floor(r()*4)
-      for(let k=0;k<n;k++){if(r()<.5)g.fillRect(x+14+r()*24,y+r()*18,14+r()*14,3);else g.fillRect(x+16+r()*28,y+r()*6,3,10+r()*14)}
-    }
+    g.fillStyle=cols[i];g.fillRect(x+3,2,58,508)
+    g.strokeStyle='rgba(0,0,0,.4)';g.lineWidth=3;g.strokeRect(x+4,3,56,506)
+    const ink=i===0||i===5||i===3?(i===3?'#b8312a':'#c02a22'):'#f8f6ee'
+    g.fillStyle=ink;g.textAlign='center';g.font=`700 46px ${FONT}`
+    const w=[...WORDS_V[i]],step=Math.min(62,470/w.length)
+    w.forEach((ch,k)=>g.fillText(ch,x+32,52+k*step))
   }
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace
-  const m=new T.MeshStandardMaterial({map:t,roughness:.6,side:T.DoubleSide});m.userData.weather=.15
+  const m=new T.MeshStandardMaterial({map:t,roughness:.6,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:.12});m.userData.weather=.15
+  return m
+}
+// Flat sign boards along a wall (rows of an atlas): generic words across them
+const WORDS_H=['カラオケ 2F','居酒屋 3F','歯科クリニック','英会話','整体・マッサージ','焼肉','不動産','パーキング']
+function flatSignMaterial(){
+  const c=document.createElement('canvas');c.width=512;c.height=512
+  const g=c.getContext('2d')!
+  const cols=['#c02a22','#f4f2ea','#1f4f8a','#e8c330','#2f6a3c','#d8641f','#f4f2ea','#2a62b8']
+  for(let i=0;i<8;i++){const y=i*64
+    g.fillStyle=cols[i];g.fillRect(2,y+3,508,58);g.strokeStyle='rgba(0,0,0,.35)';g.lineWidth=3;g.strokeRect(3,y+4,506,56)
+    g.fillStyle=i===1||i===6||i===3?'#c02a22':'#f8f6ee';g.font=`700 44px ${FONT}`;g.textAlign='center';g.fillText(WORDS_H[i],256,y+48)}
+  const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace
+  const m=new T.MeshStandardMaterial({map:t,roughness:.55,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:.12});m.userData.weather=.12
   return m
 }
 
@@ -279,7 +296,7 @@ const HAND:Record<string,{kind?:Kind,tone?:number,fins?:number}>={
 export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:number)=>boolean,o:{radius:number,keep:(x:number,z:number)=>boolean,riverside?:(x:number,z:number)=>RiverAxis|null}){
   const geos:Record<string,T.BufferGeometry[]>={}
   for(const k of ['glass','wood',...FKINDS])for(let v=0;v<3;v++)geos[k+v]=[]
-  const signs:T.BufferGeometry[]=[],lobbies:T.BufferGeometry[]=[],woodRoofs:T.BufferGeometry[]=[]
+  const signs:T.BufferGeometry[]=[],flatSigns:T.BufferGeometry[]=[],lobbies:T.BufferGeometry[]=[],woodRoofs:T.BufferGeometry[]=[]
   const roofs:T.BufferGeometry[]=[],clutter:T.BufferGeometry[]=[]
   // parts replace their outline
   const parts=list.filter(b=>b.part)
@@ -450,7 +467,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     if(d<380&&kind!=='glass'&&!b.part&&h<40&&area>40){
       let best=-1,bi=0
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<5)continue
-        const nx=ez/l,nz=-ex/l,vx=10-a[0],vz=-8-a[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
+        const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
       if(best>0){
         const a=pts[bi],c2=pts[(bi+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]),tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx
         const cbox=(w:number,hh:number,dd:number,x:number,y:number,z:number,hex:number)=>{
@@ -485,10 +502,10 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     }
     // a vertical sign board on the corner facing the gorge (blank boards and abstract marks,
     // no real names), on the older mid-rises near the view
-    if(d<480&&h<45&&kind!=='glass'&&!b.part&&hash(hx,hz,12)<(kind==='old'||kind==='tile'?.7:.45)){
+    if(d<480&&h<45&&h>7&&kind!=='glass'&&!b.part&&hash(hx,hz,12)<(d<260?.85:kind==='old'||kind==='tile'?.7:.45)){
       let best=-1,bi=0
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<4)continue
-        const nx=ez/l,nz=-ex/l,vx=10-a[0],vz=-8-a[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
+        const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
       if(best>.2){
         const a=pts[bi],c2=pts[(bi+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]),tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx
         const len=Math.min(h-5,3+hash(hx,hz,13)*5),sy=y0+3.2+len/2,px=a[0]+tx*.7+nx*.55,pz=a[1]+tz*.7+nz*.55
@@ -498,19 +515,23 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
         signs.push(sg.toNonIndexed())
       }
     }
-    // a flat sign board on the wall high on the face toward the gorge (the photo's mid-rises
-    // carry their names up top: abstract marks here)
-    if(d<420&&h>10&&h<50&&kind!=='glass'&&kind!=='wood'&&!b.part&&(hash(hx,hz,90)<.35||b.key==='13105-bldg-35587')){
+    // flat sign boards on the face toward the railway: near the station several, one a floor
+    // (the photo's mid-rises are hung with them), farther out one high up; generic words only
+    if(d<420&&h>8&&h<60&&kind!=='glass'&&kind!=='wood'&&!b.part&&(d<260?hash(hx,hz,90)<.8:hash(hx,hz,90)<.35)){
       let best=-1,bi=0
-      for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<6)continue
-        const nx=ez/l,nz=-ex/l,vx=10-a[0],vz=-8-a[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
+      for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<5)continue
+        const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
       if(best>.3){
         const a=pts[bi],c2=pts[(bi+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]),tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx
-        const bw=Math.min(l*.5,3+hash(hx,hz,91)*4),bh=1.1,t=l*(.3+.4*hash(hx,hz,92))
-        const sg=new T.PlaneGeometry(bh,bw);sg.rotateZ(Math.PI/2);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.12,top-1.6,a[1]+tz*t+nz*.12)
-        const slot=b.key==='13105-bldg-35587'?0:Math.floor(hash(hx,hz,93)*8),uv=sg.attributes.uv
-        for(let i=0;i<uv.count;i++)uv.setXY(i,(slot+uv.getX(i))/8,uv.getY(i))
-        signs.push(sg.toNonIndexed())
+        const nb=d<260?Math.min(4,Math.max(1,Math.floor((h-4)/3.2))):1
+        for(let k=0;k<nb;k++){
+          const bw=Math.min(l*.8,3.5+hash(hx+k,hz,91)*5),bh=k?.9:1.2,t=l*(.15+.7*hash(hx,hz+k,92))
+          const tc=Math.max(bw/2+.2,Math.min(l-bw/2-.2,t))
+          const sg=new T.PlaneGeometry(bw,bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*tc+nx*.12,top-1.4-k*3.2,a[1]+tz*tc+nz*.12)
+          const slot=Math.floor(hash(hx+k*7,hz,93)*8),uv=sg.attributes.uv
+          for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i),1-(slot+1)/8+uv.getY(i)/8)
+          flatSigns.push(sg.toNonIndexed())
+        }
       }
     }
     // roof clutter near the view: plant rooms, AC units, water tanks, a parapet rail
@@ -605,7 +626,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
         const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<4)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,ry=Math.atan2(tx,tz)-Math.PI/2
         // only the faces turned toward the gorge's side of town (the rest are seldom seen)
-        const vx=10-a[0],vz=-8-a[1];if((nx*vx+nz*vz)/Math.hypot(vx,vz)<-.25)continue
+        const vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1];if((nx*vx+nz*vz)/Math.hypot(vx,vz)<-.25)continue
         const al=(px:number,pz:number)=>Math.abs(nx)>Math.abs(nz)?pz*Math.sign(nx):-px*Math.sign(nz)
         const a0=al(a[0],a[1]),a1=al(c2[0],c2[1])
         // pilasters where the texture's bays meet (along = k * bay)
@@ -629,7 +650,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
       for(let i=0;i<pts.length&&n<36;i++){
         const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<4)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,ry=Math.atan2(tx,tz)-Math.PI/2
-        const vx=10-a[0],vz=-8-a[1];if((nx*vx+nz*vz)/Math.hypot(vx,vz)<-.1)continue
+        const vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1];if((nx*vx+nz*vz)/Math.hypot(vx,vz)<-.1)continue
         const nf=Math.floor((h-.8)/storey)
         for(let f=1;f<nf&&n<36;f++)for(let t=bay*.5;t<l-.6&&n<36;t+=bay){
           if(hash(hx+t*1.3,hz+f*2.1+i,176)>.16)continue
@@ -642,7 +663,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     if((kind==='flats'||kind==='wood')&&d<360&&!b.part){
       let best=-1,bi=0
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<(kind==='wood'?3:5))continue
-        const nx=ez/l,nz=-ex/l,vx=10-a[0],vz=-8-a[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
+        const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
       if(best>0){
         const a=pts[bi],c2=pts[(bi+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]),tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx
         const ry=Math.atan2(tx,tz)-Math.PI/2,mx=(a[0]+c2[0])/2,mz=(a[1]+c2[1])/2
@@ -679,7 +700,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
       for(let i=0;i<pts.length;i++){
         const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<3)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,ry=Math.atan2(tx,tz)-Math.PI/2
-        const toRiver=-(nx*rowAx!.nx+nz*rowAx!.nz),vx=10-a[0],vz=-8-a[1],toCam=(nx*vx+nz*vz)/Math.hypot(vx,vz)
+        const toRiver=-(nx*rowAx!.nx+nz*rowAx!.nz),vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],toCam=(nx*vx+nz*vz)/Math.hypot(vx,vz)
         if(toRiver<.5&&toCam<.4)continue
         const mx=(a[0]+c2[0])/2,mz=(a[1]+c2[1])/2,nf=Math.floor((h-.8)/storey)
         const hf=(f:number,k:number)=>hash(hx+i*3.1,hz+f*1.7,k)
@@ -755,6 +776,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
   }})
   {const wm=new T.MeshStandardMaterial({vertexColors:true,roughness:.75,metalness:.15,side:T.DoubleSide});wm.userData.weather=.8;add(woodRoofs,wm)}
   add(signs,signMaterial())
+  add(flatSigns,flatSignMaterial())
   add(lobbies,lobbyMaterial())
   {const rm=new T.MeshStandardMaterial({vertexColors:true,roughness:.9});rm.userData.weather=.3;add(roofs,rm)}
   {const cm=new T.MeshStandardMaterial({vertexColors:true,roughness:.7,metalness:.1});cm.userData.weather=.15;add(clutter,cm)}
