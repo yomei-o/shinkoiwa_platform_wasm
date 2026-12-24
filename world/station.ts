@@ -38,6 +38,8 @@ const M=()=>({
   queue:mat(0x2a72d0,{rough:.5}),
   platFace:concrete('#a39f97',false),
   under:mat(0x2b2a28,{rough:.95}),
+  pipe:mat(0x5d6264,{rough:.6,metal:.4}),
+  trough:concrete('#8f8c85',false),
   column:canvasMat(64,256,(c,w,h)=>{c.fillStyle='#c4d1cd';c.fillRect(0,0,w,h);paintPatina(c,w,h,{stains:.6,streaks:.5,rust:.15,seed:5})},{repeat:true,rough:.55,metal:.15}),
   // the red / white diagonal band at eye height (as on JR columns)
   stripes:canvasMat(128,128,(c,w,h)=>{c.fillStyle='#f2f0ea';c.fillRect(0,0,w,h);c.fillStyle='#d23a2c';for(let i=-4;i<8;i++){c.beginPath();c.moveTo(i*32,0);c.lineTo(i*32+16,0);c.lineTo(i*32+16+h,h);c.lineTo(i*32+h,h);c.fill()}},{repeat:true,rough:.5}),
@@ -238,6 +240,15 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     put(acc,m.platFace,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y),fp(f,0,s*edgeB(f),Y-.3)],1,true))
     put(acc,m.under,ribbon(I,u0,u1,2,f=>[fp(f,0,s*edgeB(f),Y-.3),fp(f,0,s*(edgeB(f)-.6),Y-.3)],1))
     put(acc,m.under,ribbon(I,u0,u1,2,f=>[fp(f,0,s*(edgeB(f)-.6),Y-.3),fp(f,0,s*(edgeB(f)-.6),DECKY)],1,true))
+    // in the dark space under the edge (the photos): cable conduits and a pipe along it on
+    // brackets, posts carrying the edge beam every 3.6 m, a cable trough on the deck
+    for(const [db,dy,r] of [[.25,-.5,.05],[.38,-.62,.04],[.3,-.78,.06]] as [number,number,number][])
+      put(acc,m.pipe,ribbon(I,u0+.5,u1-.5,2,f=>[fp(f,0,s*(edgeB(f)-db),Y+dy+r),fp(f,0,s*(edgeB(f)-db),Y+dy-r)],1,true))
+    for(let u=u0+1.8;u<u1-1;u+=1.8){const f=midFrame(I.A,I.B,u)
+      put(acc,m.steel,lbox(f,.5,.04,.05,0,s*(edgeB(f)-.35),Y-.45))
+      if(Math.round((u-u0-1.8)/1.8)%2===0)put(acc,m.platFace,lbox(f,.26,Y-.3-DECKY,.26,0,s*(edgeB(f)-.42),(Y-.3+DECKY)/2))}
+    put(acc,m.trough,ribbon(I,u0+.5,u1-.5,2,f=>[fp(f,0,s*(edgeB(f)+.05),DECKY+.25),fp(f,0,s*(edgeB(f)+.4),DECKY+.25)],1))
+    put(acc,m.trough,ribbon(I,u0+.5,u1-.5,2,f=>[fp(f,0,s*(edgeB(f)+.4),DECKY+.25),fp(f,0,s*(edgeB(f)+.4),DECKY)],1,true))
   }
   // fix the faces' winding: the two sides were built the same way; let both be double-sided
   // ends of the platform
@@ -505,6 +516,9 @@ function platformDoors(I:Island,m:Mats,acc:Acc){
           put(acc,m.pdWhite,lbox(f,.34,1.3,c1-c0,0,b,PLAT+.65))
           for(const sd of [-1,1])put(acc,cab,placeIn(new T.PlaneGeometry(c1-c0,1.28),f,0,b+sd*.172,PLAT+.65,sd>0?Math.PI/2:-Math.PI/2))
           put(acc,m.pdCap,lbox(f,.37,.04,c1-c0+.02,0,b,PLAT+1.32))
+          // the L-shaped grab handle on the track side (for anyone caught between door and train)
+          for(const ac of [-(c1-c0)/2+.3,(c1-c0)/2-.3]){const bb=b+s*.185
+            put(acc,m.pdWhite,lbox(f,.04,.42,.07,ac,bb,PLAT+.86));put(acc,m.pdWhite,lbox(f,.04,.07,.26,ac+Math.sign(ac)*-.1,bb,PLAT+1.04))}
           // the plinth: a dark recess along the foot
           put(acc,m.black,lbox(f,.35,.05,c1-c0-.02,0,b,PLAT+.025))
         }
