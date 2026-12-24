@@ -33,7 +33,7 @@ export const STAIR_U=[-31,-17] as const
 // mid-platform, looking west (toward Hirai and Tokyo) along the platform.
 // u, v in the track frame; yaw: radians from +x toward +z (world); pitch down negative;
 // fov: vertical at 4:3 (wider windows keep the width). Change START to move the camera.
-export const START={u:-95,v:28.6,eyeH:1.55,look:Math.PI,pitch:-.02,fov:58}
+export const START={u:-99,v:28.6,eyeH:1.55,look:Math.PI,pitch:.05,fov:70}
 // world-space start view
 export const PHOTO_VIEW=(()=>{
   const w=toWorld(START.u,START.v)

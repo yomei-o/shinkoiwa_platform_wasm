@@ -420,7 +420,7 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   // ---- hanging departure boards over the column rows (a large box hung from the eaves girder,
   // the track number at both ends), yellow exit / transfer signs over the middle, track number
   // signs near the edges, and the name boards
-  const boardU=[su1+16,su0-22,I.name==='rapid'?mid-52:mid-56,...(I.name==='rapid'?[mid-118]:[])].filter(u=>u>cu0+3&&u<cu1-3)
+  const boardU=[su1+16,su0-22,I.name==='rapid'?mid-48:mid-56,...(I.name==='rapid'?[mid-118]:[])].filter(u=>u>cu0+3&&u<cu1-3)
   const guide=guideSign(I)
   for(const u of boardU){
     const f=midFrame(I.A,I.B,u)
@@ -434,7 +434,7 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
       const f=midFrame(I.A,I.B,u),b=s*colB(f)
       // the boards face along the platform (both ways)
       // big and low (the photos: the boards hang just above head height)
-      const BY=Y+2.5
+      const BY=Y+2.7
       put(acc,m.black,lbox(f,3.55,1.26,.2,0,b,BY))
       put(acc,bm,placeIn(new T.PlaneGeometry(3.44,1.18),f,.105,b,BY,0))
       put(acc,bm,placeIn(new T.PlaneGeometry(3.44,1.18),f,-.105,b,BY,Math.PI))
