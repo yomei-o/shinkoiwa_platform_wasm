@@ -44,7 +44,7 @@ export async function gather(){
     const g=o.geometry,p=g.attributes.position,uv=g.attributes.uv,col=g.attributes.color,ix=g.index
     const tex=texPix(m.map)
     const base=m.color??new T.Color(1,1,1)
-    const metalLoss=1-.5*(m.metalness??0)
+    const metalLoss=(1-.5*(m.metalness??0))*(m.userData.giAlbedo??1)   // giAlbedo: bounces less than it shows (the blue skylight)
     // what a surface gives off by itself (the platform lights, the blue skylight), in the
     // renderer's units as it adds it; night-only lamps are off in these daytime bakes
     const em=m.emissive&&!m.userData.lamp&&!m.emissiveMap?m.emissive.clone().multiplyScalar((m.emissiveIntensity??1)*(m.userData.giEmit??1)):null   // giEmit: a glow that lights less than it shows (the skylight)

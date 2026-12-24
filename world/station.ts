@@ -51,7 +51,7 @@ const M=()=>({
   deckUnder:siding('#3a322a',10,{roof:true}),
   roofTop:mat(0xd9dad6,{rough:.5,metal:.3}),
   fascia:mat(0xf0f0ec,{rough:.45,metal:.1}),
-  skylight:(()=>{const m=mat(0x40b8e8,{rough:.3,emissive:0x5ccaf4,glow:1.3});m.side=T.DoubleSide;m.userData.clean=true;m.userData.giEmit=.1;return m})(),
+  skylight:(()=>{const m=mat(0x40b8e8,{rough:.3,emissive:0x5ccaf4,glow:1.3});m.side=T.DoubleSide;m.userData.clean=true;m.userData.giEmit=.1;m.userData.giAlbedo=.2;return m})(),
   // the platform lights are on by day too (the photos), so not night-only 'lamp' materials
   lamp:(()=>{const m=mat(0xfffdf6,{emissive:0xfff8ec,glow:1.5,rough:.4});m.userData.clean=true;return m})(),
   blueLamp:(()=>{const m=mat(0x9fd4ff,{emissive:0x3d9cff,glow:1.3,rough:.4});m.userData.clean=true;return m})(),

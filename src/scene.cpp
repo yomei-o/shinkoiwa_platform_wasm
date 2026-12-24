@@ -372,7 +372,7 @@ static void setupEra(Era& e) {
     // 16:00): the sun in the west (azimuth ~268 deg), 30 deg up (over the tall block to the west), to the right of the view down
     // the platform toward Tokyo: it comes in under the canopy from the track 4 side and lies in
     // long patches across the deck (also bake/gi.mjs and viewer/main.ts).
-    e.sun=normalize({-.866f,.5f,.03f});e.sunPower={44.f,38.6f,30.5f};   // strong (twice the GI bake's, bake/gi.mjs): the photo's sunlit patches burn out against the shade under the canopy
+    e.sun=normalize({-.866f,.5f,.03f});e.sunPower={70.4f,61.8f,48.8f};   // strong (1.6 x the GI bake's, bake/gi.mjs): the photo's sunlit patches burn out against the shade under the canopy
     if(const char* sp=getenv("TP_SUNK")){float k=(float)atof(sp);e.sunPower=e.sunPower*k;}   // TP_SUNK=k: try a stronger / weaker sun
     if(const char* ts=getenv("TP_SUN")){float az,el;if(sscanf(ts,"%f,%f",&az,&el)==2){az*=.0174533f;el*=.0174533f;e.sun={std::sin(az)*std::cos(el),std::sin(el),-std::cos(az)*std::cos(el)};}}   // TP_SUN=azimuth,elevation (deg): to try the sun in the native shot
     // The look of the photo: warm light, neutral shades, a gentle S-curve (deep blacks, soft
@@ -380,7 +380,7 @@ static void setupEra(Era& e) {
     e.fog={.78f,.76f,.72f};e.fogDensity=.0007f;e.exposure=1;e.skyGain=1.3f;
     e.skyView=1.25f;e.skySat=2.2f;e.skyPolar=.2f;
     e.groundAlbedo=.2f;e.glow={.14f,.12f,.1f};e.hazeDist=3000;e.bloom=.08f;e.sat=.95f;e.contrast=1.f;
-    e.agx=true;e.autoExposure=true;e.aeBias=.15f;
+    e.agx=false;e.autoExposure=true;e.aeBias=.35f;   // the film curve, not AgX: a crisp sunny photo whose sunlit floor clips to white
     e.shadowTint={1.f,1.f,1.02f};e.lightTint={1.07f,1.f,.9f};e.scurve=.35f;e.lift=.25f;
     e.horizonHaze=.8f;e.horizonTint={.85f,1.08f,1.32f};
   }else{
@@ -403,7 +403,7 @@ static void setupEra(Era& e) {
       else if(k=="aeBias")e.aeBias=v[0];else if(k=="sat")e.sat=v[0];else if(k=="contrast")e.contrast=v[0];else if(k=="scurve")e.scurve=v[0];
       else if(k=="lift")e.lift=v[0];else if(k=="lightTint")e.lightTint=V;else if(k=="shadowTint")e.shadowTint=V;else if(k=="skyView")e.skyView=v[0];
       else if(k=="skySat")e.skySat=v[0];else if(k=="skyGain")e.skyGain=v[0];else if(k=="glow")e.glow=V;else if(k=="hazeDist")e.hazeDist=v[0];else if(k=="horizonHaze")e.horizonHaze=v[0];else if(k=="horizonTint")e.horizonTint=V;
-      else if(k=="bloom")e.bloom=v[0];else if(k=="skyPolar")e.skyPolar=v[0];else if(k=="groundAlbedo")e.groundAlbedo=v[0];}
+      else if(k=="bloom")e.bloom=v[0];else if(k=="agx")e.agx=v[0]>.5f;else if(k=="exposure")e.exposure=v[0];else if(k=="skyPolar")e.skyPolar=v[0];else if(k=="groundAlbedo")e.groundAlbedo=v[0];}
   }
 }
 
