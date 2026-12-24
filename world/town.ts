@@ -293,11 +293,13 @@ const TONES:Record<Kind,number[]>={
 }
 const ROW_TONES=[0x9c8572,0x8a7464,0x7a685a,0xa89886,0xb4a690,0x8e8c88,0xa2a09a,0x7c7a76,0xc0b6a4,0x6e625a,0xb8b2a6,0x94806c]
 // Hand-matched to the photo (PLATEAU keys): kind and colour of the buildings that matter most.
-const HAND:Record<string,{kind?:Kind,tone?:number,fins?:number,signWall?:boolean,sunlit?:boolean,bands?:boolean,h?:number}>={
+const HAND:Record<string,{kind?:Kind,tone?:number,fins?:number,signWall?:boolean,sunlit?:boolean,bands?:boolean,h?:number,ur?:boolean}>={
   // the shopping building across the freight tracks, right in the start view: in the 2019 photo a
   // white block of about seven floors hung with big red-lettered boards, one a floor (PLATEAU
   // has it 47.5 m high, the later survey); kept to the photo's height
-  '13122-bldg-2492':{kind:'office',tone:0x9c9c98,bands:true,h:21},
+  // (the owner: from the platform the big blocks north of the line toward the Arakawa are UR
+  // public housing, not shops: no signboards; PLATEAU's height kept)
+  '13122-bldg-2492':{kind:'flats',tone:0xd6d0c2,ur:true},
   // Shin-Koiwa (Katsushika): the station-side block south of the local platform, top left in the
   // start view; the photo: beige over tan tile, hung with a cluster of colourful shop boards
   '13122-bldg-2122':{kind:'tile',tone:0x645a4c,signWall:true,sunlit:true},
@@ -384,7 +386,15 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     const whiteTower=b.key==='13101-bldg-7903'
     const pick=(t:[Kind,number][])=>{let a=0;for(const [k,w] of t){a+=w;if(hr<a)return k}return t[t.length-1][0]}
     const hand=b.key?HAND[b.key]:undefined
-    const kind:Kind=hand?.kind??(whiteTower?'office':row?rowKind:h>55||(h>35&&area>1500)?'glass'
+    // North of the line, away from the north exit's square, the blocks seen from the platforms are
+    // UR housing estates (the owner): flats with balconies, no shop signs. Signs stay on the
+    // commercial buildings round the north exit (the stairs at u -31..-17) and south of the line
+    const cu=cx*D.x+cz*D.z,cv=cx*D.z-cz*D.x
+    const plaza=Math.abs(cu+24)<45&&cv<95
+    const northRes=cv>RAIL_V+18&&!plaza&&!hand?.signWall
+    const urBlock=northRes&&!row&&h>12&&area>400&&!hand?.kind
+    const ur=urBlock||hand?.ur===true   // an estate block: balconies on every face toward the line, no shops below
+    const kind:Kind=hand?.kind??(whiteTower?'office':urBlock?'flats':row?rowKind:h>55||(h>35&&area>1500)?'glass'
       :h>24?pick([['office',.28],['band',.18],['grid',.14],['flats',.24],['tile',.16]])
       :area<200?pick([['old',.42],['tile',.25],['flats',.15],['hotel',.18]])
       :pick([['office',.2],['tile',.2],['flats',.2],['old',.15],['panel',.1],['hotel',.1],['grid',.05]]))
@@ -403,6 +413,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     const PHOTO_TONES:Record<string,number>={'13101-bldg-8611':0x30565a,'13101-bldg-11322':0x86a0bc,'13101-bldg-9067':0xbcd0d8,'13101-bldg-9607':0x303438,'13101-bldg-9346':0x34383c}
     if(kind==='glass'&&b.key&&PHOTO_TONES[b.key]!==undefined)tone=PHOTO_TONES[b.key]
     if(hand?.tone!==undefined)tone=hand.tone
+    if(urBlock)tone=[0xd6d0c2,0xdedad0,0xcfcbc2,0xd8ccb6][Math.floor(hash(hx,hz,177)*4)]   // UR: beige, off-white, pale grey
     // the row: browns, greys and dull beiges (the photo: brown tile, grey render, faded cream)
     if(row)tone=ROW_TONES[Math.floor(hash(hx,hz,145)*ROW_TONES.length)]
     if(whiteTower)tone=0xe6e4de
@@ -518,7 +529,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
       }
     }
     // street-level glass round mid-rises and towers near the view (not the small old ones)
-    if(d<500&&!b.part&&minH===0&&kind!=='wood'&&!row&&b.key!=='13105-bldg-35587'&&area>(kind==='old'?40:80)&&h>6){
+    if(d<500&&!b.part&&minH===0&&kind!=='wood'&&!row&&!ur&&b.key!=='13105-bldg-35587'&&area>(kind==='old'?40:80)&&h>6){
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<2.5)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx
         const hh=kind==='glass'?5.5:3.6,mx=(a[0]+c2[0])/2+nx*.08,mz=(a[1]+c2[1])/2+nz*.08
@@ -531,7 +542,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     }
     // a vertical sign board on the corner facing the gorge (blank boards and abstract marks,
     // no real names), on the older mid-rises near the view
-    if(d<480&&h<45&&h>7&&kind!=='glass'&&!b.part&&hash(hx,hz,12)<(d<260?.85:kind==='old'||kind==='tile'?.7:.45)){
+    if(d<480&&h<45&&h>7&&kind!=='glass'&&!b.part&&!northRes&&hash(hx,hz,12)<(d<260?.85:kind==='old'||kind==='tile'?.7:.45)){
       let best=-1,bi=0
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<4)continue
         const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
@@ -546,7 +557,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     }
     // flat sign boards on the face toward the railway: near the station several, one a floor
     // (the photo's mid-rises are hung with them), farther out one high up; generic words only
-    if(d<420&&h>8&&h<60&&kind!=='glass'&&kind!=='wood'&&!b.part&&(d<260?hash(hx,hz,90)<.8:hash(hx,hz,90)<.35)){
+    if(d<420&&h>8&&h<60&&kind!=='glass'&&kind!=='wood'&&!b.part&&!northRes&&(d<260?hash(hx,hz,90)<.8:hash(hx,hz,90)<.35)){
       let best=-1,bi=0
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<5)continue
         const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
@@ -566,7 +577,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
     // near the station the faces toward the railway carry signboards (the photos: big shop and
     // clinic boards on the lower floors, vertical ones on the corners; not a board on every window,
     // which read as a wall of stickers): generic words only
-    if((d<230||hand?.signWall||hand?.bands)&&h>8&&kind!=='glass'&&!b.part){
+    if((d<230||hand?.signWall||hand?.bands)&&h>8&&kind!=='glass'&&!b.part&&!northRes){
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<5)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,vv=viewVec(a[0],a[1])
         if((nx*vv[0]+nz*vv[1])/Math.hypot(vv[0],vv[1])<(hand?.bands?.15:.5))continue
@@ -644,7 +655,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
         cyl(.85,1.5,x,top+1.2+.75,z,0xb8b6ae);for(const [u,v] of [[-.6,-.6],[.6,-.6],[-.6,.6],[.6,.6]])cbox(.1,1.2,.1,x+u,top+.6,z+v,0,0x6c6c68)
       }
       if(h>24&&hash(hx,hz,44)<.35){const x=cx+(hash(hx,hz,45)-.5)*3,z=cz+(hash(hx,hz,46)-.5)*3,ah=3+hash(hx,hz,47)*6;cyl(.05,ah,x,top+ah/2,z,0x8a8a86)}
-      if(kind!=='glass'&&d<600&&h<40&&hash(hx,hz,48)<.2){   // a rooftop billboard frame (blank panel)
+      if(kind!=='glass'&&d<600&&h<40&&!northRes&&hash(hx,hz,48)<.2){   // a rooftop billboard frame (blank panel)
         const ry=hash(hx,hz,49)*3;cbox(5.5,2.4,.15,cx,top+2.6,cz,ry,[0xe8e6e0,0xb83a2e,0x2a5a8a][Math.floor(hash(hx,hz,50)*3)])
         for(const u of [-2.2,0,2.2])cbox(.12,1.4,.12,cx+Math.cos(ry)*u,top+.7,cz-Math.sin(ry)*u,ry,0x5a5a56)
       }
@@ -740,7 +751,12 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
       let best=-1,bi=0
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<(kind==='wood'?3:5))continue
         const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),vx=vv[0],vz=vv[1],dt=(nx*vx+nz*vz)/Math.hypot(vx,vz);if(dt>best){best=dt;bi=i}}
-      if(best>0){
+      // an estate block: every long face turned toward the line, not only the most direct one
+      const faces:number[]=[]
+      if(ur){for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],ex=c2[0]-a[0],ez=c2[1]-a[1],l=Math.hypot(ex,ez);if(l<6)continue
+        const nx=ez/l,nz=-ex/l,vv=viewVec(a[0],a[1]),dt=(nx*vv[0]+nz*vv[1])/Math.hypot(vv[0],vv[1]);if(dt>.15)faces.push(i)}}
+      else if(best>0)faces.push(bi)
+      for(const bi of faces){
         const a=pts[bi],c2=pts[(bi+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]),tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx
         const ry=Math.atan2(tx,tz)-Math.PI/2,mx=(a[0]+c2[0])/2,mz=(a[1]+c2[1])/2
         const nf=Math.floor((top-y0)/storey)
@@ -758,7 +774,15 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
             continue
           }
           cbox(l-.4,.16,1.0,mx+nx*.5,yy,mz+nz*.5,ry,0xd8d6d0)
-          cbox(l-.4,1.0,.1,mx+nx*1.0,yy+.55,mz+nz*1.0,ry,col.clone().lerp(new T.Color(0xf0eee8),.5))
+          // (an estate's parapets are the wall's paint: the vertex colour alone, so times the facade texture's ~.7)
+          cbox(l-.4,1.0,.1,mx+nx*1.0,yy+.55,mz+nz*1.0,ry,ur?col.clone().multiplyScalar(.72):col.clone().lerp(new T.Color(0xf0eee8),.5))
+          if(ur){
+            // the estate's repeated units: a fire partition every two bays, a handrail on the
+            // parapet, a laundry pole under the slab above
+            for(let u=-l/2+.2;u<l/2-.1;u+=bay*2)cbox(.05,storey-.2,.95,mx+tx*u+nx*.5,yy+(storey-.2)/2,mz+tz*u+nz*.5,ry,col.clone().multiplyScalar(.6))
+            cbox(l-.4,.05,.05,mx+nx*1.02,yy+1.1,mz+nz*1.02,ry,0x8c8e8a)
+            cbox(l-.6,.03,.03,mx+nx*.7,yy+storey-.45,mz+nz*.7,ry,0xa8aaa6)
+          }
           for(let u=-l/2+1;u<l/2-1;u+=bay){
             if(hash(hx+u,hz+f,51)<.45)cbox(.8,.55,.3,mx+tx*u+nx*.35,yy+.36,mz+tz*u+nz*.35,ry,0xd0cec6)
             // laundry, a bicycle cover, boxes: something over the parapet on some bays
@@ -812,7 +836,7 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
           const u=(hash(hx+i,hz,162)-.5)*(l-.6)
           cbox(.1,h-.4,.1,mx+tx*u+nx*.1,y0+(h-.4)/2,mz+tz*u+nz*.1,ry,0x8a8a84)
           cbox(.06,h*.6,.06,mx+tx*(u+.25)+nx*.08,y0+h*.3,mz+tz*(u+.25)+nz*.08,ry,0x9a8a6a)
-          if(hash(hx+i,hz,163)<.35&&l>3.5){
+          if(hash(hx+i,hz,163)<.35&&l>3.5&&!northRes){
             const sg=new T.PlaneGeometry(.55,1.4+hash(hx+i,hz,164)*1.2);sg.rotateZ(Math.PI/2);sg.rotateY(Math.atan2(nx,nz))
             sg.translate(mx+tx*(-u*.5)+nx*.08,y0+3.4+hash(hx+i,hz,165)*1.5,mz+tz*(-u*.5)+nz*.08)
             const slot=Math.floor(hash(hx+i,hz,166)*8),uv=sg.attributes.uv
