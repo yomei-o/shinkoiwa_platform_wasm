@@ -45,8 +45,8 @@ const M=()=>({
   stripes:canvasMat(128,128,(c,w,h)=>{c.fillStyle='#f2f0ea';c.fillRect(0,0,w,h);c.fillStyle='#d23a2c';for(let i=-4;i<8;i++){c.beginPath();c.moveTo(i*32,0);c.lineTo(i*32+16,0);c.lineTo(i*32+16+h,h);c.lineTo(i*32+h,h);c.fill()}},{repeat:true,rough:.5}),
   orange:mat(0xe08a24,{rough:.55}),
   // the canopy steel: painted a warm grey-brown (the photo: beige girders, brownish underside)
-  steel:mat(0x5a5046,{rough:.65,metal:.1}),
-  girder:mat(0x7a6d5b,{rough:.65,metal:.05}),
+  steel:mat(0x433b33,{rough:.7,metal:.1}),
+  girder:mat(0x564c40,{rough:.7,metal:.05}),
   // the local island's canopy, seen from the rapid platform in the photo: grimy dark grey-brown
   // steel under a dark roof (only the sunlit fascia is light)
   steelL:mat(0x3a3631,{rough:.7,metal:.1}),
@@ -282,6 +282,14 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
   const roofY=(f:Frame,b:number)=>{const RW=edgeB(f)+.45;return Y+H0+.62+RAISE+.3*Math.min(1,Math.abs(b)/RW)}
   const SK=1.35             // half width of the skylight (the photo: a wide bright lantern over the middle)
   const SKY_H=.4            // the lantern stands this much over the roof at its edge
+  // The skylight is in bays, not one strip (the Commons photos: blue panels over every other bay,
+  // dark roof sheets between; seen down the platform the far ones hide behind the girders):
+  // 6 m of lantern in every 12 m, and the dark roof carried over the middle in between
+  const lit:[number,number][]=[],dark:[number,number][]=[]
+  {const m0=(I.berth[0]+I.berth[1])/2
+    for(let a=m0+Math.floor((cu0-m0)/12)*12-6;a<cu1;a+=12){
+      const l0=Math.max(cu0,a),l1=Math.min(cu1,a+6),d0=Math.max(cu0,a+6),d1=Math.min(cu1,a+12)
+      if(l1-l0>.5)lit.push([l0,l1]);if(d1-d0>.5)dark.push([d0,d1])}}
   // roof sheets (underside dark corrugated, top light), both slopes
   for(const s of [-1,1]){
     const P=(f:Frame,b:number,dy=0)=>fp(f,0,s*b,roofY(f,b)+dy)
@@ -291,7 +299,7 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     // the fascia board along the outer edge
     put(acc,m.fascia,ribbon(I,cu0,cu1,3,f=>[P(f,edgeB(f)+.45,.18),P(f,edgeB(f)+.45,-.3)],2,true))
     // the lantern's side glazing
-    put(acc,m.skylight,ribbon(I,cu0,cu1,3,f=>[P(f,SK,0),P(f,SK,SKY_H)],2,true))
+    for(const [a,b] of lit)put(acc,m.skylight,ribbon(I,a,b,3,f=>[P(f,SK,0),P(f,SK,SKY_H)],2,true))
     // lights: long fluorescent rows near the edges and over the column rows (white), and blue
     // ones by the skylight
     for(const bb of [(f:Frame)=>edgeB(f)-.62,(f:Frame)=>colB(f)-.75]){
@@ -318,12 +326,21 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
     }
   }
   // the skylight's roof (blue translucent)
-  put(acc,m.skylight,ribbon(I,cu0,cu1,3,f=>[fp(f,0,-SK,roofY(f,SK)+SKY_H),fp(f,0,SK,roofY(f,SK)+SKY_H)],2))
-  put(acc,m.skylight,ribbon(I,cu0,cu1,3,f=>[fp(f,0,-SK,roofY(f,SK)+SKY_H-.01),fp(f,0,SK,roofY(f,SK)+SKY_H-.01)],2,'down'))
-  // the skylight's glazing bars, across every 1.5 m
-  for(let u=cu0+.75;u<cu1;u+=1.5){const f=midFrame(I.A,I.B,u);put(acc,m.steel,tube(fp(f,0,-SK,roofY(f,SK)+SKY_H-.04),fp(f,0,SK,roofY(f,SK)+SKY_H-.04),.025,4))}
-  // the lantern's glazing bars along it
-  for(const bb of [-.7,.7])put(acc,m.steel,ribbon(I,cu0,cu1,3,f=>[fp(f,0,bb-.03,roofY(f,SK)+SKY_H-.03),fp(f,0,bb+.03,roofY(f,SK)+SKY_H-.03)],2,'down'))
+  for(const [a,b] of lit){
+    put(acc,m.skylight,ribbon(I,a,b,3,f=>[fp(f,0,-SK,roofY(f,SK)+SKY_H),fp(f,0,SK,roofY(f,SK)+SKY_H)],2))
+    put(acc,m.skylight,ribbon(I,a,b,3,f=>[fp(f,0,-SK,roofY(f,SK)+SKY_H-.01),fp(f,0,SK,roofY(f,SK)+SKY_H-.01)],2,'down'))
+    // the skylight's glazing bars, across every 1.5 m, and two along it
+    for(let u=a+.75;u<b;u+=1.5){const f=midFrame(I.A,I.B,u);put(acc,m.steel,tube(fp(f,0,-SK,roofY(f,SK)+SKY_H-.04),fp(f,0,SK,roofY(f,SK)+SKY_H-.04),.025,4))}
+    for(const bb of [-.7,.7])put(acc,m.steel,ribbon(I,a,b,3,f=>[fp(f,0,bb-.03,roofY(f,SK)+SKY_H-.03),fp(f,0,bb+.03,roofY(f,SK)+SKY_H-.03)],2,'down'))
+    // the lantern's ends: glazed panels closing it against the dark bays
+    for(const u of [a,b]){const f=midFrame(I.A,I.B,u);put(acc,m.skylight,lbox(f,2*SK,SKY_H,.03,0,0,roofY(f,SK)+SKY_H/2))}
+  }
+  // between the lit bays the dark roof runs on over the middle (flat, at the lantern's foot)
+  for(const [a,b] of dark){
+    put(acc,m.deckUnder,ribbon(I,a,b,3,f=>[fp(f,0,-SK,roofY(f,SK)),fp(f,0,SK,roofY(f,SK))],2,'down'))
+    put(acc,m.roofTop,ribbon(I,a,b,3,f=>[fp(f,0,SK,roofY(f,SK)+.12),fp(f,0,-SK,roofY(f,SK)+.12)],3))
+    for(const t of [-.6,0,.6])put(acc,m.steel,ribbon(I,a,b,3,f=>[fp(f,0,t,roofY(f,SK)-.01),fp(f,0,t,roofY(f,SK)-.15)],2,true))
+  }
   // cross girders every 6 m (deeper at the columns): an I-section following the roof's
   // underside from eave to eave, the lantern's posts on it; X-bracing in the roof between them
   {
@@ -333,7 +350,7 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
       const l=Math.hypot(b1-b0,y1-y0),g=new T.BoxGeometry(l,h,w);g.translate(0,-h/2,0);g.rotateZ(Math.atan2(y1-y0,b1-b0))
       put(acc,mm,placeIn(g,f,0,(b0+b1)/2,(y0+y1)/2))}
     const mid0=mid
-    for(let u=mid0+Math.ceil((cu0+1-mid0)/3)*3;u<cu1-.5;u+=3){
+    for(let u=mid0+Math.ceil((cu0+1-mid0)/6)*6;u<cu1-.5;u+=6){
       const f=midFrame(I.A,I.B,u),RW=edgeB(f)+.45,atCol=Math.abs(((u-mid0)%12+12)%12)<.5
       const h=atCol?.62:.46
       for(const s of [-1,1]){
@@ -342,9 +359,17 @@ function island(I:Island,m:Mats,acc:Acc,g:T.Group){
         sbeam(m.girder,f,0,y0-h+.02,s*RW,y1-h+.02,.03,.28)                // the bottom flange
         sbeam(m.girder,f,0,y0,s*RW,y1,.03,.28)                            // the top flange
         put(acc,m.steel,tube(fp(f,0,s*SK,roofY(f,SK)-.02),fp(f,0,s*SK,roofY(f,SK)+SKY_H),.04,4))
-        if(u+3<cu1){const g=midFrame(I.A,I.B,u+3)
+        if(u+6<cu1){const g=midFrame(I.A,I.B,u+6)
           put(acc,m.steel,tube(fp(f,0,s*(SK+.2),roofY(f,SK+.2)-.2),fp(g,0,s*(RW-.4),roofY(g,RW-.4)-.2),.03,4))
           put(acc,m.steel,tube(fp(g,0,s*(SK+.2),roofY(g,SK+.2)-.2),fp(f,0,s*(RW-.4),roofY(f,RW-.4)-.2),.03,4))}
+        // a light truss half way between the girders (the photo: lattice under the dark sheets):
+        // top and bottom chords and zig-zag diagonals
+        if(u+3<cu1-.5){const q=midFrame(I.A,I.B,u+3),hq=.4
+          const yb=(b:number)=>roofY(q,b)-.03
+          put(acc,m.steel,tube(fp(q,0,0,yb(0)),fp(q,0,s*RW,yb(RW)),.025,4))
+          put(acc,m.steel,tube(fp(q,0,0,yb(0)-hq),fp(q,0,s*(RW-.3),yb(RW-.3)-hq),.025,4))
+          for(let k=0;k<8;k++){const b0=(RW-.3)*k/8,b1=(RW-.3)*(k+1)/8
+            put(acc,m.steel,tube(fp(q,0,s*b0,yb(b0)-(k%2?0:hq)),fp(q,0,s*b1,yb(b1)-(k%2?hq:0)),.018,4))}}
       }
       put(acc,m.steel,tube(fp(f,0,-SK,roofY(f,SK)+SKY_H),fp(f,0,SK,roofY(f,SK)+SKY_H),.04,4))
     }
