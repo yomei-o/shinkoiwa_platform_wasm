@@ -1540,6 +1540,7 @@ static void sunHaze(const Era& e,Frame& f){
 
 // Bloom: bright parts bleed light into their surroundings. A quarter-size
 // bright pass, blurred at two sizes, added back.
+static float g_bloomCap=getenv("TP_BLOOMCAP")?(float)atof(getenv("TP_BLOOMCAP")):2.f;
 static void bloom(const Era& e,Frame& f){
   if(e.bloom<=0)return;
   const int W=f.w,H=f.h;
@@ -1557,8 +1558,10 @@ static void bloom(const Era& e,Frame& f){
     }
     float r=s[0]/n*ex,g=s[1]/n*ex,bl=s[2]/n*ex;
     float l=r*.2126f+g*.7152f+bl*.0722f;
-    // Soft knee from 0.75 up.
-    float k=std::max(0.f,l-.75f);k=k*k/(k+.35f);
+    // Soft knee from 0.75 up, and a cap: a film or a sensor clips, so a sunlit white wall many
+    // times over white glows no more than a little over it (the low, strong sun of the clear
+    // era made whole sunlit facades spill a haze of white over everything near them)
+    float k=std::max(0.f,std::min(l,g_bloomCap)-.75f);k=k*k/(k+.35f);
     float sc=l>0?k/l:0;
     float* o=&a[((size_t)y*bw+x)*3];o[0]=r*sc;o[1]=g*sc;o[2]=bl*sc;
   }

@@ -11,7 +11,10 @@ import { D } from './frame'
 
 // Toward the railway (the line through the station along D): the side of a building that faces
 // the platforms carries its signs (Shin-Koiwa; the Ochanomizu code faced a fixed view point)
-const viewVec=(x:number,z:number)=>{const t=x*D.x+z*D.z;return [t*D.x-x,t*D.z-z]}
+// (the middle of the four tracks lies at v ~ 21 in the track frame, not v = 0: the station-side
+// block south of the local platform stands at v 0-3 and has to face north, toward the tracks)
+const RAIL_V=21
+const viewVec=(x:number,z:number)=>{const t=x*D.x+z*D.z;return [t*D.x+RAIL_V*D.z-x,t*D.z-RAIL_V*D.x-z]}
 import { facadeTex, winData, MODULE, FKINDS, type FKind } from './facade'
 
 function ringArea(r:[number,number][]){let s=0;for(let i=0;i<r.length-1;i++)s+=r[i][0]*r[i+1][1]-r[i+1][0]*r[i][1];return s/2}
@@ -75,7 +78,7 @@ function signMaterial(){
 }
 // Flat sign boards along a wall (rows of an atlas): generic words across them
 const WORDS_H=['カラオケ 2F','居酒屋 3F','歯科クリニック','英会話','整体・マッサージ','焼肉','不動産','パーキング']
-function flatSignMaterial(){
+function flatSignMaterial(k=1,em=.22){
   const c=document.createElement('canvas');c.width=512;c.height=512
   const g=c.getContext('2d')!
   const cols=['#c02a22','#f4f2ea','#1f4f8a','#e8c330','#2f6a3c','#d8641f','#f4f2ea','#2a62b8']
@@ -83,7 +86,7 @@ function flatSignMaterial(){
     g.fillStyle=cols[i];g.fillRect(2,y+3,508,58);g.strokeStyle='rgba(0,0,0,.35)';g.lineWidth=3;g.strokeRect(3,y+4,506,56)
     g.fillStyle=i===1||i===6||i===3?'#c02a22':'#f8f6ee';g.font=`700 44px ${FONT}`;g.textAlign='center';g.fillText(WORDS_H[i],256,y+48)}
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace
-  const m=new T.MeshStandardMaterial({map:t,roughness:.55,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:.22});m.userData.weather=.08
+  const m=new T.MeshStandardMaterial({map:t,color:new T.Color(k,k,k),roughness:.55,side:T.DoubleSide,emissive:new T.Color(0xffffff),emissiveMap:t,emissiveIntensity:em});m.userData.weather=.08
   return m
 }
 
@@ -272,7 +275,10 @@ const TONES:Record<Kind,number[]>={
 }
 const ROW_TONES=[0x9c8572,0x8a7464,0x7a685a,0xa89886,0xb4a690,0x8e8c88,0xa2a09a,0x7c7a76,0xc0b6a4,0x6e625a,0xb8b2a6,0x94806c]
 // Hand-matched to the photo (PLATEAU keys): kind and colour of the buildings that matter most.
-const HAND:Record<string,{kind?:Kind,tone?:number,fins?:number}>={
+const HAND:Record<string,{kind?:Kind,tone?:number,fins?:number,signWall?:boolean}>={
+  // Shin-Koiwa (Katsushika): the station-side block south of the local platform, top left in the
+  // start view; the photo: beige over tan tile, hung with a cluster of colourful shop boards
+  '13122-bldg-2122':{kind:'tile',tone:0x645a4c,signWall:true},
   '13101-bldg-9607':{fins:0x4a4e54},                  // the black glass tower on the far left: pale vertical fins
   '13101-bldg-9349':{kind:'panel',tone:0x46526c},     // the hotel on the left: blue-grey panels (the photo: about rgb 123 128 144 in the sun), slim windows
   '13101-bldg-8475':{kind:'grid',tone:0x6a6e72},      // dark grey square grid
@@ -296,7 +302,7 @@ const HAND:Record<string,{kind?:Kind,tone?:number,fins?:number}>={
 export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:number)=>boolean,o:{radius:number,keep:(x:number,z:number)=>boolean,riverside?:(x:number,z:number)=>RiverAxis|null}){
   const geos:Record<string,T.BufferGeometry[]>={}
   for(const k of ['glass','wood',...FKINDS])for(let v=0;v<3;v++)geos[k+v]=[]
-  const signs:T.BufferGeometry[]=[],flatSigns:T.BufferGeometry[]=[],lobbies:T.BufferGeometry[]=[],woodRoofs:T.BufferGeometry[]=[]
+  const signs:T.BufferGeometry[]=[],flatSigns:T.BufferGeometry[]=[],sunSigns:T.BufferGeometry[]=[],lobbies:T.BufferGeometry[]=[],woodRoofs:T.BufferGeometry[]=[]
   const roofs:T.BufferGeometry[]=[],clutter:T.BufferGeometry[]=[]
   // parts replace their outline
   const parts=list.filter(b=>b.part)
@@ -541,14 +547,21 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
       for(let i=0;i<pts.length;i++){const a=pts[i],c2=pts[(i+1)%pts.length],l=Math.hypot(c2[0]-a[0],c2[1]-a[1]);if(l<5)continue
         const tx=(c2[0]-a[0])/l,tz=(c2[1]-a[1])/l,nx=tz,nz=-tx,vv=viewVec(a[0],a[1])
         if((nx*vv[0]+nz*vv[1])/Math.hypot(vv[0],vv[1])<.5)continue
-        const nfl=Math.min(4,Math.floor((h-3.5)/3.2)),ncol=Math.max(1,Math.floor(l/5.5))
+        const many=!!hand?.signWall
+        const nfl=Math.min(many?7:4,Math.floor((h-3.5)/3.2)),ncol=Math.max(1,Math.floor(l/(many?4.4:5.5)))
         for(let k=0;k<nfl;k++)for(let j=0;j<ncol;j++){
-          const hr=hash(hx+i*13+j,hz+k*7,140);if(hr>(k<2?.5:.3))continue
+          const hr=hash(hx+i*13+j,hz+k*7,140);if(hr>(many?(k>1?.75:.4):k<2?.5:.3))continue
           const bw=3.4+hash(hx+j,hz+k,141)*1.8,bh=1.0+hash(hx+k,hz+j,142)*.4,t=(j+.5)*l/ncol
           const sg=new T.PlaneGeometry(Math.min(bw,l/ncol-.3),bh);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*t+nx*.14,y0+4.4+k*3.2,a[1]+tz*t+nz*.14)
           const slot=Math.floor(hash(hx+j*3,hz+k*5,143)*8),uv=sg.attributes.uv
           for(let q=0;q<uv.count;q++)uv.setXY(q,uv.getX(q),1-(slot+1)/8+uv.getY(q)/8)
-          flatSigns.push(sg.toNonIndexed())
+          ;(many?sunSigns:flatSigns).push(sg.toNonIndexed())
+        }
+        if(many){
+          // a long band across the top floor (the photo: a wide red name board over the shop boards)
+          const bw=Math.min(l-1,12),sg=new T.PlaneGeometry(bw,1.3);sg.rotateY(Math.atan2(nx,nz));sg.translate(a[0]+tx*(bw/2+.5)+nx*.16,y0+4.4+nfl*3.2,a[1]+tz*(bw/2+.5)+nz*.16)
+          const uv=sg.attributes.uv;for(let q=0;q<uv.count;q++)uv.setXY(q,uv.getX(q),1-1/8+uv.getY(q)/8)
+          sunSigns.push(sg.toNonIndexed())
         }
         // vertical boards standing off the face every ~7 m
         for(let t=1.2;t<l-1;t+=7){if(hash(hx+t,hz+i,144)>.6)continue
@@ -803,6 +816,9 @@ export function buildTown(list:OsmBuilding[],ground:Ground,skip:(x:number,z:numb
   {const wm=new T.MeshStandardMaterial({vertexColors:true,roughness:.75,metalness:.15,side:T.DoubleSide});wm.userData.weather=.8;add(woodRoofs,wm)}
   add(signs,signMaterial())
   add(flatSigns,flatSignMaterial())
+  // the boards on the sunlit station-side block: dimmer paint, so they keep their colours in the
+  // low afternoon sun instead of burning out pale
+  add(sunSigns,flatSignMaterial(.42,.06))
   add(lobbies,lobbyMaterial())
   {const rm=new T.MeshStandardMaterial({vertexColors:true,roughness:.9});rm.userData.weather=.3;add(roofs,rm)}
   {const cm=new T.MeshStandardMaterial({vertexColors:true,roughness:.7,metalness:.1});cm.userData.weather=.15;add(clutter,cm)}
