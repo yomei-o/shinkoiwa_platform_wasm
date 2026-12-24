@@ -11,9 +11,23 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { random, mat, canvasMat, paintPatina, FONT } from '../scene/kit'
 import type { Path } from './path'
 import type { Lines } from './osm'
+import { doorSlots, platformLeafModels, PD, type DoorSlot } from './station'
+import { toTrack, N as NV } from './frame'
 
 export type Kind='rapid'|'local'|'maru'|'nex'
 export type CarModel={name:string,kind:Kind,cab:boolean,len:number,group:T.Group}
+// The doors that open (the JR commuter cars): each leaf slides 0.65 m (a 1.3 m opening, E231 /
+// E235); the car's floor is 1.13 m over the rail; the opening runs from it up to 3.08 m
+const DW=.65,FLOOR_Y=1.13,DOOR_TOP=3.08
+const opens=(k:Kind)=>k==='rapid'||k==='local'
+// the profile with rows at the floor and the door's top (points on its segments: the shape is the same)
+function withRows(P:[number,number][],ys:number[]){
+  const o:[number,number][]=[P[0]]
+  for(let i=1;i<P.length;i++){const [x0,y0]=P[i-1],[x1,y1]=P[i]
+    for(const y of ys)if(y>y0+1e-6&&y<y1-1e-6)o.push([x0+(x1-x0)*(y-y0)/(y1-y0),y])
+    o.push(P[i])}
+  return o
+}
 
 // ---- the car bodies (after hida_platform_wasm's train): a half cross-section swept along the car
 // (tumblehome sides, the roof curving into them), windows, doors and bands painted on a canvas
@@ -78,15 +92,20 @@ function pane(c:CanvasRenderingContext2D,x0:number,t:number,x1:number,bt:number,
   c.restore()
 }
 
-// the side canvas: u along the car (0 = rear end, 1 = front end), v up the profile
+// the side canvas: u along the car (0 = rear end, 1 = front end), v up the profile; one per
+// model, shared with the door leaves (doorLeafModel)
+const sideMats=new Map<string,T.MeshStandardMaterial>()
 function sideMat(kind:Kind,cab:boolean){
+  const key=kind+(cab?'_cab':'');let m=sideMats.get(key);if(!m){m=sideMatNew(kind,cab);sideMats.set(key,m)}return m
+}
+function sideMatNew(kind:Kind,cab:boolean){
   const P=profOf(kind),L=profLen(P),len=carLen(kind),maru=kind==='maru'
   const m=canvasMat(4096,1024,(c,W,H)=>{
     const sc=W/2048,r=random(kind.length*13+(cab?5:0))
     const vy=(y:number)=>{let s=0;for(let i=1;i<P.length;i++){const [x0,y0]=P[i-1],[x1,y1]=P[i],sg=Math.hypot(x1-x0,y1-y0);if(y<=y1){s+=sg*Math.max(0,Math.min(1,(y-y0)/(y1-y0)));break}s+=sg}return H-s/L*H}
     const ux=(z:number)=>(z/len+.5)*W           // z: -len/2 (rear) .. +len/2 (front)
     const roofY=ROOF_Y[fam(kind)]
-    const doors=doorsOf(kind,cab),dw=maru?.64:.67
+    const doors=doorsOf(kind,cab),dw=maru?.64:DW
     const seat=maru?'rgba(150,40,50,.8)':kind==='rapid'?'rgba(50,80,140,.75)':'rgba(60,90,140,.75)'
     if(kind==='nex'){
       // glossy white paint (a touch of the sky's blue up top), light grey roof
@@ -151,7 +170,9 @@ function sideMat(kind:Kind,cab:boolean){
     }
     // doors: two leaves with the seam, tall narrow windows, the rubber edges
     for(const d of doors){
-      const x0=ux(d-dw),x1=ux(d+dw),top=vy(maru?3.0:3.08),bot=vy(1.0)
+      const x0=ux(d-dw),x1=ux(d+dw),top=vy(maru?3.0:3.08),bot=vy(opens(kind)?FLOOR_Y:1.0)
+      // under the opening: the aluminium sill (the leaves are separate models, door leaves)
+      if(opens(kind)){c.fillStyle='#8f9395';c.fillRect(x0,bot,x1-x0,vy(1.0)-bot);c.fillStyle='rgba(20,20,20,.6)';c.fillRect(x0,bot,x1-x0,2*sc)}
       c.fillStyle=maru?'#c4241d':'#bcc0c3';c.fillRect(x0,top,x1-x0,bot-top)
       if(!maru){const g=c.createLinearGradient(x0,0,x1,0);g.addColorStop(0,'rgba(255,255,255,.08)');g.addColorStop(.5,'rgba(0,0,0,.06)');g.addColorStop(1,'rgba(255,255,255,.08)');c.fillStyle=g;c.fillRect(x0,top,x1-x0,bot-top)}
       c.strokeStyle='rgba(20,20,20,.8)';c.lineWidth=2.4*sc;c.strokeRect(x0,top,x1-x0,bot-top)
@@ -303,8 +324,96 @@ function frontMat(kind:Kind){
   },{rough:kind==='maru'?.3:kind==='nex'?.22:.32,metal:kind==='maru'?.08:kind==='nex'?.05:.3,clean:true})
 }
 
+// ---- the doors that open
+// materials of the cars' insides: not lit by the sun (the car shades them; userData.shade, WASM),
+// the sky's light through the doors weak (gain); the ceiling's lights lit by day
+const inMats=new Map<string,T.MeshStandardMaterial>()
+function inMat(name:string,color:number,o:{rough?:number,metal?:number,emissive?:number,glow?:number}={}){
+  let m=inMats.get(name)
+  if(!m){m=new T.MeshStandardMaterial({color,roughness:o.rough??.75,metalness:o.metal??0})
+    if(o.emissive!==undefined){m.emissive=new T.Color(o.emissive);m.emissiveIntensity=o.glow??1}
+    m.name='car_'+name;m.userData={shade:true,gain:.25,clean:true,indoor:true};m.envMapIntensity=.35
+    inMats.set(name,m)}
+  return m
+}
+// a vestibule behind the doors at z = d (both sides of the car): what shows through the opening
+function vestibule(d:number,Pd:[number,number][],box:(mm:T.Material,x:number,y:number,z:number,w:number,h:number,dd:number)=>void,
+  add:(mm:T.Material,g:T.BufferGeometry)=>void){
+  const floor=inMat('floor',0x6e7174,{rough:.8}),wall=inMat('wall',0xcdcfcc,{rough:.6}),ceil=inMat('ceiling',0xe6e6e2,{rough:.7})
+  const lamp=inMat('lamp',0xfffdf6,{rough:.4,emissive:0xfff8ec,glow:1.2}),pole=inMat('pole',0xc8ccce,{rough:.3,metal:.7}),edge=inMat('edge',0xc9a227,{rough:.6})
+  const ZV=1.15,XL=1.335,CY=3.26
+  box(floor,0,FLOOR_Y-.015,d,2.84,.03,2*ZV)
+  // the yellow edge of the floor at each doorway
+  for(const s of [-1,1])box(edge,s*1.36,FLOOR_Y+.001,d,.1,.004,2*DW)
+  box(ceil,0,CY+.015,d,2*XL,.03,2*ZV)
+  for(const x of [-.62,.62])box(lamp,x,CY-.008,d,.14,.016,2*ZV-.1)
+  // the seat-end screens and the grab poles by them
+  for(const e of [-1,1]){
+    box(wall,0,(FLOOR_Y+CY)/2,d+e*ZV,2*XL,CY-FLOOR_Y,.03)
+    for(const s of [-1,1]){const c=new T.CylinderGeometry(.018,.018,CY-FLOOR_Y,8);c.translate(s*1.0,(FLOOR_Y+CY)/2,d+e*(ZV-.12));add(pole,c)}
+  }
+  for(const s of [-1,1]){
+    // the lining over the door pockets (the leaves slide in behind it) and over the opening
+    for(const e of [-1,1])box(wall,s*(XL-.01),(FLOOR_Y+DOOR_TOP)/2,d+e*(DW+ZV)/2,.02,DOOR_TOP-FLOOR_Y,ZV-DW)
+    box(wall,s*(XL-.01),(DOOR_TOP+CY)/2,d,.02,CY-DOOR_TOP,2*ZV)
+    box(wall,s*(XL+.0175),DOOR_TOP+.01,d,.035,.02,2*DW)
+    // the jambs: from the lining out to the leaves' slot, following the side
+    const rows=Pd.filter(p=>p[1]>=FLOOR_Y-1e-6&&p[1]<=DOOR_TOP+1e-6)
+    for(const e of [-1,1]){
+      const pos:number[]=[]
+      for(let j=0;j+1<rows.length;j++){const [xa,ya]=rows[j],[xb,yb]=rows[j+1],z=d+e*DW
+        const q=[[s*XL,ya],[s*(xa-.05),ya],[s*(xb-.05),yb],[s*XL,yb]]
+        for(const k of [0,1,2,0,2,3])pos.push(q[k][0],q[k][1],z)}
+      const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+      // face the door's middle
+      const ax=pos[3]-pos[0],ay=pos[4]-pos[1],bx=pos[6]-pos[0],by=pos[7]-pos[1]
+      if(Math.sign(ax*by-ay*bx)!==-e){for(let t=0;t<pos.length;t+=9)for(let k=0;k<3;k++){const q=pos[t+3+k];pos[t+3+k]=pos[t+6+k];pos[t+6+k]=q}g.setAttribute('position',new T.Float32BufferAttribute(pos,3))}
+      g.computeVertexNormals();add(wall,g)
+    }
+  }
+}
+
+// One door leaf, on the car's +x side, for a door at z = 0: 'A' covers z -0.65..0 (opens toward
+// -z), 'B' z 0..0.65. It follows the side's curve 1.5-4.5 cm inside the skin, painted with the
+// side's own canvas (the door as painted there: windows, the seam). placeCars turns it to the
+// -x side and slides it.
+export function doorLeafModel(kind:Kind,which:'A'|'B'):CarModel{
+  const P=withRows(profOf(kind),[FLOOR_Y,DOOR_TOP]),Pd=dense(P),L=profLen(P),len=carLen(kind)
+  const ps:number[]=[0];for(let i=1;i<Pd.length;i++)ps.push(ps[i-1]+Math.hypot(Pd[i][0]-Pd[i-1][0],Pd[i][1]-Pd[i-1][1]))
+  const xAt=(y:number)=>{for(let i=1;i<Pd.length;i++)if(Pd[i][1]>=y){const t=(y-Pd[i-1][1])/(Pd[i][1]-Pd[i-1][1]);return [Pd[i-1][0]+(Pd[i][0]-Pd[i-1][0])*t,ps[i-1]+(ps[i]-ps[i-1])*t]}return [Pd[Pd.length-1][0],ps[ps.length-1]]}
+  const ys=[FLOOR_Y+.005,...Pd.map(p=>p[1]).filter(y=>y>FLOOR_Y+.01&&y<DOOR_TOP+.02),DOOR_TOP+.03]
+  const rows=ys.map(y=>{const [x,sv]=xAt(y);return {x,y,v:sv/L}})
+  const zr=which==='A'?[-(DW+.03),0]:[0,DW+.03],zRef=doorsOf(kind,false)[1]
+  const side=sideMat(kind,false),rubber=mat(0x1a1b1c,{rough:.7})
+  const g=new T.Group()
+  const sheet=(inset:number,outward:boolean)=>{
+    const pos:number[]=[],uv:number[]=[]
+    for(let j=0;j+1<rows.length;j++){const a=rows[j],b=rows[j+1]
+      const q=[[a,zr[0]],[a,zr[1]],[b,zr[1]],[b,zr[0]]] as [{x:number,y:number,v:number},number][]
+      for(const k of [0,1,2,0,2,3]){const [r,z]=q[k];pos.push(r.x-inset,r.y,z);uv.push((zRef+z)/len+.5,r.v)}}
+    // facing +x (outward) or -x
+    const ax=pos[3]-pos[0],ay=pos[4]-pos[1],az=pos[5]-pos[2],bx=pos[6]-pos[0],by=pos[7]-pos[1],bz=pos[8]-pos[2]
+    const nx=ay*bz-az*by
+    if((nx>0)!==outward)for(let t=0,u=0;t<pos.length;t+=9,u+=6){for(let k=0;k<3;k++){const q=pos[t+3+k];pos[t+3+k]=pos[t+6+k];pos[t+6+k]=q}for(let k=0;k<2;k++){const q=uv[u+2+k];uv[u+2+k]=uv[u+4+k];uv[u+4+k]=q}}
+    const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pos,3));gg.setAttribute('uv',new T.Float32BufferAttribute(uv,2));gg.computeVertexNormals()
+    return gg
+  }
+  const m1=new T.Mesh(mergeGeometries([sheet(.015,true),sheet(.045,false)],false)!,side)
+  // the leading edge (the rubber where the two leaves meet)
+  {const ze=which==='A'?zr[1]:zr[0],pos:number[]=[]
+    for(let j=0;j+1<rows.length;j++){const a=rows[j],b=rows[j+1],q=[[a.x-.015,a.y],[a.x-.045,a.y],[b.x-.045,b.y],[b.x-.015,b.y]]
+      for(const k of [0,1,2,0,2,3])pos.push(q[k][0],q[k][1],ze)}
+    const want=which==='A'?1:-1,ax=pos[3]-pos[0],ay=pos[4]-pos[1],bx=pos[6]-pos[0],by=pos[7]-pos[1]
+    if(Math.sign(ax*by-ay*bx)!==want)for(let t=0;t<pos.length;t+=9)for(let k=0;k<3;k++){const q=pos[t+3+k];pos[t+3+k]=pos[t+6+k];pos[t+6+k]=q}
+    const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pos,3));gg.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(pos.length/3*2),2));gg.computeVertexNormals()
+    g.add(new T.Mesh(gg,rubber))}
+  g.add(m1)
+  g.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true}})
+  return {name:`leaf${which}_${kind}`,kind,cab:false,len,group:g}
+}
+
 export function carModel(kind:Kind,cab:boolean):CarModel{
-  const P=profOf(kind),Pd=dense(P),L=profLen(P),len=carLen(kind),body=len-.5,hz=body/2,maru=kind==='maru'
+  const P=opens(kind)?withRows(profOf(kind),[FLOOR_Y,DOOR_TOP]):profOf(kind),Pd=dense(P),L=profLen(P),len=carLen(kind),body=len-.5,hz=body/2,maru=kind==='maru'
   const roofY=ROOF_Y[fam(kind)],hw=HW[fam(kind)]
   const g=new T.Group()
   const geo:Map<T.Material,T.BufferGeometry[]>=new Map()
@@ -335,9 +444,25 @@ export function carModel(kind:Kind,cab:boolean):CarModel{
     const jr=Pd.findIndex(p=>p[1]>=roofY-.01)
     const nz=4
     for(const sg of [1,-1])for(const [j0,j1,m] of [[0,jr,side],[jr,Pd.length-1,roofM]] as [number,number,T.Material][]){
+      if(m===side&&opens(kind)){
+        // the side with the door openings: between the doors the whole height, at a door only
+        // under the floor (the sill) and over the opening's top
+        const jF=Pd.findIndex(p=>Math.abs(p[1]-FLOOR_Y)<1e-6),jT=Pd.findIndex(p=>Math.abs(p[1]-DOOR_TOP)<1e-6)
+        const zs=[-hz,...doorsOf(kind,cab).flatMap(d=>[d-DW,d+DW]),hz]
+        for(let q=0;q+1<zs.length;q++){
+          const za=zs[q],zb=zs[q+1],door=q%2===1
+          for(const [r0,r1] of (door?[[j0,jF],[jT,j1]]:[[j0,j1]]) as [number,number][])
+            grid(2,r1-r0+1,(i,j)=>{const p=Pd[r0+j],z=i===0?(q===0?zEnd(p[0],p[1],-1):za):(q+1===zs.length-1?zEnd(p[0],p[1],1):zb)
+              return [sg*p[0],p[1],z,Math.min(1,z/len+.5),ps[r0+j]/L]},m,(p,n)=>n.x*p.x+n.y*(p.y-2.0))
+        }
+        continue
+      }
       grid(nz+1,j1-j0+1,(i,j)=>{const p=Pd[j0+j],f=i/nz,z=f<=0?zEnd(p[0],p[1],-1):f>=1?zEnd(p[0],p[1],1):-hz+body*f
         return [sg*p[0],p[1],z,Math.min(1,z/len+.5),ps[j0+j]/L]},m,(p,n)=>n.x*p.x+n.y*(p.y-2.0))
     }
+    // behind each door: the vestibule (floor, ceiling with its lights, the seat-end screens, the
+    // lining round the door pockets), seen when the doors are open
+    if(opens(kind))for(const d of doorsOf(kind,cab))vestibule(d,Pd,box,add)
   }
   // the ends: the cab face as a curved surface (rows along the profile, columns across), or a
   // plain end with the bellows
@@ -443,7 +568,22 @@ export type Run={kind:Kind,path:Path,y:(s:number)=>number,cars:number,len:number
   // two units coupled nose to nose (the N'EX's 6 + 6): cars from `split` on are `splitGap` m further back
   split?:number,splitGap?:number,
   visible?:(s:number)=>boolean,   // cars deep in a tunnel are not drawn
-  head:(t:number)=>number|null}   // arc length of the front at time t, or null (not in view)
+  head:(t:number)=>number|null,   // arc length of the front at time t, or null (not in view)
+  // a train that stops at the platform: when it comes to rest, for how long, on which track (0-3);
+  // side: the platform's side of the car (+1 = the model's +x) when it runs forward
+  stop?:{tArr:number,dwell:number,track:number,side:number}}
+
+// The doors at a stop (timetable time, s, from the moment the train comes to rest): about 1.5 s
+// later the train's doors and the platform doors open together (2.5 s); they stand open through
+// most of the stop; the train's doors close 8 s before it leaves and the platform doors half a
+// second after them (each 2.5 s, shut 5.5 / 5 s before it leaves). The N'EX-like train does not stop.
+export const DOOR={delay:1.5,move:2.5,trainClose:8,platformClose:7.5}
+const ease=(x:number)=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
+// how far open (0..1) at u s after the train came to rest, for a stop of `dwell` s
+export function doorOpen(u:number,dwell:number,close:number){
+  if(u<0||u>dwell)return 0
+  return Math.min(ease((u-DOOR.delay)/DOOR.move),1-ease((u-(dwell-close))/DOOR.move))
+}
 
 // Accelerate/brake profile: position along a run that stops at sStop for `dwell` seconds.
 function stopping(sIn:number,sStop:number,sOut:number,v:number,a:number,tArr:number,dwell:number,vm=22){
@@ -484,7 +624,11 @@ export function timetable(L:Lines):{runs:Run[],period:number}{
     // the rapids come in at 90 km/h and pull away to 90 km/h, the locals at 58 / 80 km/h (the
     // braking is the same, so the trains stand where they did at the start)
     const v=kind==='rapid'?25:16,vm=kind==='rapid'?25:22
-    runs.push({kind,path,y:y(path),cars,len:20,gap:.5,head:stopping(80,sStop,path.len-40,v,.9,tArr,dwell,vm)})
+    // the platform's side of the car: the island's middle against the track, at the stop
+    const pa=path.at(sStop-cars*10),pd=path.dir(sStop-cars*10,4),tc=toTrack(pa.x,pa.z),mate=k^1
+    const toIsland=Math.sign((L.vAt(k,tc.u)+L.vAt(mate,tc.u))/2-L.vAt(k,tc.u))
+    const side=Math.sign((pd.dz*NV.x-pd.dx*NV.z)*toIsland)      // the model's +x is (dz, -dx) in the world
+    runs.push({kind,path,y:y(path),cars,len:20,gap:.5,head:stopping(80,sStop,path.len-40,v,.9,tArr,dwell,vm),stop:{tArr,dwell,track:k,side}})
   }
   // t = 0 (the page's start) is the photo's moment: no train at either platform, so the local
   // platform's canopy shows across track 3 and the sun falls across track 4's side. Then a local
@@ -494,10 +638,12 @@ export function timetable(L:Lines):{runs:Run[],period:number}{
   add('local',1,1,10,30,30)
   add('rapid',3,1,15,62,24)
   add('local',0,-1,10,55,30)
-  // the followers, half a period later (the rapids as 11 cars, stopping toward the Chiba end)
+  // the followers, half a period later (the rapids as 11 cars, stopping toward the Chiba end: on
+  // track 4 the front stays where the 15 cars' front stops; on track 3 the front moves up 4 cars.
+  // Track 4's used to be moved 4 cars on as well, past the platform's end)
   for(const r of [...runs]){const h=r.head,cars=r.kind==='rapid'?11:r.cars
-    const shift=r.kind==='rapid'?(r.path===TR[3]?1:-1)*(15-11)*20.5/2:0
-    runs.push({...r,cars,head:(t:number)=>{const v=h(t-period/2);return v===null?null:v+shift}})}
+    const shift=r.kind==='rapid'&&r.path!==TR[3]?-(15-11)*20.5/2:0
+    runs.push({...r,cars,head:(t:number)=>{const v=h(t-period/2);return v===null?null:v+shift},stop:r.stop&&{...r.stop,tArr:r.stop.tArr+period/2}})}
   // the airport limited express (N'EX-like, 6 + 6 cars) runs through track 4 without stopping,
   // at about 120 km/h, twice a period, each time between two rapids on track 4: just after the
   // page opens (before the rapid at track 4) and again about two minutes later (bake/timetable.mjs checks it)
@@ -507,8 +653,9 @@ export function timetable(L:Lines):{runs:Run[],period:number}{
     runs.push({kind:'nex',path:P,y:y(P),cars,len:20,gap:.5,split:6,splitGap,
       head:(t:number)=>{const s=sMid+v*(t-t0);return s<80||s-total>P.len+50?null:s}})
   }
-  return {runs,period}
+  return {runs,period,slots:doorSlots(L),opensAt:new Map<Run,number[]>()}
 }
+export type Timetable=ReturnType<typeof timetable>
 
 // The N'EX-like train: its speed (m/s), when its front passes the rapid platform's middle (s,
 // timetable time; the page starts at 0), and its nose length (m, past the end of the body)
@@ -521,16 +668,70 @@ export function runSpan(r:Run,t:number):[number,number]|null{
 }
 
 // Every car's transform at time t (wrapped into the timetable's period): model kind/cab,
-// and a matrix (column-major 4x4 as three.js).
-export type CarPlace={kind:Kind,cab:boolean,front:boolean,m:T.Matrix4}
-export function placeCars(tt:{runs:Run[],period:number},t:number):CarPlace[]{
+// and a matrix (column-major 4x4 as three.js). `name` is the model (MODEL_NAMES); the door leaves
+// are in the list too: the platform doors' first (always the same number, in the same order),
+// then each car followed by its leaves. scenery: a part of the station (the platform doors'
+// leaves), drawn as still scenery while it does not move (the WASM renderer's history).
+export type CarPlace={kind:Kind,cab:boolean,front:boolean,m:T.Matrix4,name:string,scenery?:boolean}
+// The models in the order the WASM renderer gets them (world/build.ts buildModels)
+export const MODEL_NAMES=['local','local_cab','rapid','rapid_cab','nex','nex_cab',
+  'leafA_local','leafB_local','leafA_rapid','leafB_rapid','pd_panel','pd_smart']
+export function buildModels():CarModel[]{
+  const out:CarModel[]=[]
+  for(const k of ['local','rapid','nex'] as const)for(const cab of [false,true])out.push(carModel(k,cab))
+  for(const k of ['local','rapid'] as const)for(const w of ['A','B'] as const)out.push(doorLeafModel(k,w))
+  for(const pm of platformLeafModels())out.push({name:pm.name,kind:'rapid',cab:false,len:1.4,group:pm.group})
+  if(out.map(m=>m.name).join()!==MODEL_NAMES.join())throw Error('model order')
+  return out
+}
+
+// the platform-door openings a stopping run's train stands at: its doors' u when it is at rest,
+// against the openings on its track (within 0.6 m)
+function opensOf(tt:Timetable,r:Run){
+  let o=tt.opensAt.get(r);if(o)return o
+  o=[]
+  const st=r.stop!,us:number[]=[]
+  const h=r.head(st.tArr+.5)!
+  for(let i=0;i<r.cars;i++){const sf=h-i*(r.len+r.gap)-1.6,sb=sf-r.len+3.2
+    const a=r.path.at(sf),b=r.path.at(sb),cx=(a.x+b.x)/2,cz=(a.z+b.z)/2,l=Math.hypot(a.x-b.x,a.z-b.z),fx=(a.x-b.x)/l,fz=(a.z-b.z)/l
+    for(const d of doorsOf(r.kind,false))us.push(toTrack(cx+fx*d,cz+fz*d).u)}
+  tt.slots.forEach((sl,k)=>{if(sl.track===st.track&&us.some(u=>Math.abs(u-sl.u)<.6))o!.push(k)})
+  tt.opensAt.set(r,o)
+  return o
+}
+// the largest distance (m, along the line) between a stopped train's doors and the platform-door
+// openings they stand at, per stopping run (bake/timetable.mjs prints it)
+export function doorMismatch(tt:Timetable){
+  return tt.runs.filter(r=>r.stop).map(r=>{
+    const st=r.stop!,h=r.head(st.tArr+.5)!,us:number[]=[]
+    for(let i=0;i<r.cars;i++){const sf=h-i*(r.len+r.gap)-1.6,sb=sf-r.len+3.2
+      const a=r.path.at(sf),b=r.path.at(sb),cx=(a.x+b.x)/2,cz=(a.z+b.z)/2,l=Math.hypot(a.x-b.x,a.z-b.z),fx=(a.x-b.x)/l,fz=(a.z-b.z)/l
+      for(const d of doorsOf(r.kind,false))us.push(toTrack(cx+fx*d,cz+fz*d).u)}
+    const sl=tt.slots.filter(q=>q.track===st.track)
+    const worst=Math.max(...us.map(u=>Math.min(...sl.map(q=>Math.abs(q.u-u)))))
+    return {kind:r.kind,track:st.track+1,cars:r.cars,tArr:st.tArr,dwell:st.dwell,doors:us.length,opens:opensOf(tt,r).length,worst}
+  })
+}
+
+export function placeCars(tt:Timetable,t:number):CarPlace[]{
   const out:CarPlace[]=[]
+  const t0=((t%tt.period)+tt.period)%tt.period
+  // the platform doors: how far each opening is open now
+  const pdOpen=new Float32Array(tt.slots.length)
+  for(const r of tt.runs){if(!r.stop)continue
+    for(const q of [t0-tt.period,t0,t0+tt.period]){const u=q-r.stop.tArr;if(u<0||u>r.stop.dwell)continue
+      const o=doorOpen(u,r.stop.dwell,DOOR.platformClose);if(o<=0)continue
+      for(const k of opensOf(tt,r))pdOpen[k]=Math.max(pdOpen[k],o)}}
+  tt.slots.forEach((sl,k)=>{const o=pdOpen[k],a=PD.LEAF_A+o*PD.LEAF_OPEN
+    for(const sg of [-1,1])out.push({kind:'rapid',cab:false,front:false,m:sl.at(sg*a),name:'pd_'+sl.leaf,scenery:true})})
+  const Ry=new T.Matrix4().makeRotationY(Math.PI)
   for(const r of tt.runs){
     // this period's train and its neighbours (a run straddles the wrap)
-    const t0=((t%tt.period)+tt.period)%tt.period
     for(const tt0 of [t0-tt.period,t0,t0+tt.period]){
     const h=r.head(tt0)
     if(h===null)continue
+    // standing at the platform: how far its doors on the platform's side are open
+    const ud=r.stop?tt0-r.stop.tArr:-1,open=r.stop?doorOpen(ud,r.stop.dwell,DOOR.trainClose):0
     for(let i=0;i<r.cars;i++){
       const sf=h-i*(r.len+r.gap)-(r.split&&i>=r.split?r.splitGap!:0)-1.6,sb=sf-r.len+3.2     // bogie centres
       if(sb<-50||sf>r.path.len+50)continue
@@ -546,7 +747,19 @@ export function placeCars(tt:{runs:Run[],period:number},t:number):CarPlace[]{
       const cabEnd=i===0||i===r.cars-1||(!!r.split&&(i===r.split-1||i===r.split))
       const turn=i===r.cars-1||(!!r.split&&i===r.split-1)      // the rear cabs face backward
       if(turn)mm.multiply(new T.Matrix4().makeRotationY(Math.PI))
-      out.push({kind:r.kind,cab:cabEnd,front:i===0,m:mm})
+      out.push({kind:r.kind,cab:cabEnd,front:i===0,m:mm,name:r.kind+(cabEnd?'_cab':'')})
+      if(!opens(r.kind))continue
+      // the door leaves: both sides, the platform's side open while it stands there
+      const pside=r.stop?(turn?-r.stop.side:r.stop.side):0
+      for(const d of doorsOf(r.kind,cabEnd))for(const sx of [1,-1]){
+        const o=sx===pside?open:0
+        for(const w of ['A','B'] as const){
+          const lm=mm.clone().multiply(new T.Matrix4().makeTranslation(0,0,d))
+          if(sx<0)lm.multiply(Ry)
+          lm.multiply(new T.Matrix4().makeTranslation(0,0,(w==='A'?-1:1)*o*DW))
+          out.push({kind:r.kind,cab:false,front:false,m:lm,name:`leaf${w}_${r.kind}`})
+        }
+      }
     }
     }
   }

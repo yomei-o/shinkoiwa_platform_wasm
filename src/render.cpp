@@ -388,7 +388,7 @@ void rasterTri(DrawCtx& c,const SV& v0,const SV& v1,const SV& v2) {
       }
     }
   }
-  const Vec3 wN=(c.weather||c.snow>0)?octDecode(v0.v->nrm):Vec3();
+  const Vec3 wN=(c.weather||c.snow>0)?(c.xm?normalize(xfDir(c.xm,octDecode(v0.v->nrm))):octDecode(v0.v->nrm)):Vec3();
   const uint16_t carNrm=c.xm?std::max<uint16_t>(1,octEncode(normalize(xfDir(c.xm,octDecode(v0.v->nrm))))):0;
   float fd2=c.fogDensity*c.fogDensity;
   float* depth=f.depth.data();
@@ -715,7 +715,7 @@ void rasterTri(DrawCtx& c,const SV& v0,const SV& v1,const SV& v2) {
 
 namespace {
 
-struct Item { int c; float d; Vec3 off; int slot; const float* xm=nullptr; uint8_t dyn=0; };   // dyn: Frame::dyn of its pixels
+struct Item { int c; float d; Vec3 off; int slot; const float* xm=nullptr; uint8_t dyn=0; bool scenery=false; };   // dyn: Frame::dyn of its pixels
 
 // Camera-space position of a vertex (x,y pre-scaled by the focal lengths,
 // w = depth) and, when in front of the near plane, its screen position.
@@ -833,14 +833,15 @@ void drawBand(const View& V,Frame& f,int y0,int y1,DrawStats& st,long long* coun
     c.canopy=m.canopy;c.era=&e;c.pixM=2/(V.fy*H);
     c.win=m.winBays>0&&m.winStoreys>0&&!c.glass&&c.tex&&!g_nospec;c.winBays=m.winBays;c.winStoreys=m.winStoreys;c.winLit=m.winLit;c.winBlind=m.winBlind;c.winDepth=m.winDepth;
     c.dynamic=(it.xm||it.off.x!=0||it.off.y!=0||it.off.z!=0)?1:0;
-    c.dynBits=it.dyn?it.dyn:c.dynamic;
+    c.dynBits=it.xm?it.dyn:c.dynamic;
     c.metal=c.spec?m.metal:0;
     c.dbl=(m.flags&M_DOUBLE)!=0;
     c.gi=nullptr;
     static const bool noCarGI=getenv("TP_NOCARGI")!=nullptr;
     if(it.xm&&s.gi.ok&&!c.basic&&!noCarGI){c.gi=&s.gi;c.gdx=s.view[0];c.gdz=s.view[1];}
     c.snow=(!c.basic&&!c.blend&&!c.dynamic&&m.metal<.5f&&!m.indoor&&!m.canopy&&m.emissive.x+m.emissive.y+m.emissive.z<=0)?e.snow:0;c.cleared=m.cleared;
-    c.weather=!m.organic&&!m.canopy&&!m.indoor&&!c.basic&&!c.blend&&!c.dynamic&&m.emissive.x+m.emissive.y+m.emissive.z<=0&&!g_noweather;
+    // (a platform door's leaf, a placed part of the station, keeps the station's grime)
+    c.weather=!m.organic&&!m.canopy&&!m.indoor&&!c.basic&&!c.blend&&(!c.dynamic||it.scenery)&&m.emissive.x+m.emissive.y+m.emissive.z<=0&&!g_noweather;
     c.y0=y0;c.y1=y1;c.tileDirty=dirty.data();c.tilesW=tilesW;c.counters=counters;
     bool cullBack=!(m.flags&M_DOUBLE);
     size_t nv=cl.v.size();
@@ -1400,10 +1401,11 @@ static DrawStats renderView(const Scene& s,int ei,const Camera& cam0,Frame& f,co
     return dot(nv-cam.pos,V.fwd)<=cam.farZ;
   };
   size_t total=0;
-  auto push=[&](int ci,Vec3 mn,Vec3 mx,const float* xm,uint8_t dyn){
+  auto push=[&](int ci,Vec3 mn,Vec3 mx,const float* xm,uint8_t dyn,bool scenery=false){
     const Cluster& cl=s.clusters[ci];
     const Material& mt=s.materials[cl.material];
     if(mirror&&mt.water)return;
+    if(mt.shadowOnly)return;
     {static const char* hm=getenv("TP_HIDEMAT");if(hm){std::string h=std::string(",")+hm+",";if(h.find(","+std::to_string(cl.material)+",")!=std::string::npos)return;}}
     if(!visible(mn,mx))return;
     Vec3 n{std::clamp(cam.pos.x,mn.x,mx.x),std::clamp(cam.pos.y,mn.y,mx.y),std::clamp(cam.pos.z,mn.z,mx.z)};
@@ -1411,14 +1413,16 @@ static DrawStats renderView(const Scene& s,int ei,const Camera& cam0,Frame& f,co
     float d=dot(c,c);
     int slot=(int)V.base.size();
     V.base.push_back(total);total+=cl.v.size();
-    Item it{ci,d,{0,0,0},slot,xm,dyn};
+    Item it{ci,d,{0,0,0},slot,xm,dyn,scenery};
     if(mt.blend()){Vec3 m=(mn+mx)*.5f-cam.pos;it.d=dot(m,m);V.blended.push_back(it);}
     else V.opaque.push_back(it);
   };
   for(int ci:V.e->clusters){const Cluster& cl=s.clusters[ci];push(ci,cl.bmin,cl.bmax,nullptr,0);}
   for(size_t cn=0;cn<cars.size();cn++){
     const CarInst& ci=cars[cn];
-    const uint8_t dyn=cn<carStill.size()&&carStill[cn]?2:1;
+    const bool still=cn<carStill.size()&&carStill[cn];
+    // a platform door's leaf standing still is scenery for the history (0); a train standing still 2
+    const uint8_t dyn=still?(ci.scenery?0:2):1;
     if(ci.model<0||ci.model>=(int)V.e->modelClusters.size())continue;
     const float* m=ci.m;
     for(int k:V.e->modelClusters[ci.model]){
@@ -1429,7 +1433,7 @@ static DrawStats renderView(const Scene& s,int ei,const Camera& cam0,Frame& f,co
         Vec3 p{m[0]*bx+m[1]*by+m[2]*bz+m[3],m[4]*bx+m[5]*by+m[6]*bz+m[7],m[8]*bx+m[9]*by+m[10]*bz+m[11]};
         mn={std::min(mn.x,p.x),std::min(mn.y,p.y),std::min(mn.z,p.z)};mx={std::max(mx.x,p.x),std::max(mx.y,p.y),std::max(mx.z,p.z)};
       }
-      push(k,mn,mx,m,dyn);
+      push(k,mn,mx,m,dyn,ci.scenery);
     }
   }
   std::sort(V.opaque.begin(),V.opaque.end(),[](const Item& a,const Item& b){return a.d<b.d;});

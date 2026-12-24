@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { lines } from '../world/osm'
-import { timetable, runSpan, placeCars } from '../world/trains'
+import { timetable, runSpan, placeCars, MODEL_NAMES, doorMismatch, DOOR } from '../world/trains'
 import { carFloats } from '../world/build'
 
 export function check(){
@@ -53,14 +53,20 @@ export function check(){
     for(let t=-60;t<tt.period;t+=.5){const sp=runSpan(r,t);if(sp&&sp[0]<L.mids[3]+160&&sp[1]>L.mids[3]-160){if(a!==a)a=t;b=t}}
     console.log(`nex#${i}: over the rapid platform from t=${a} to ${b} (the page starts at t=0)`)
   })
+  // the doors at each stop: when they open and close (page time), and how well the train's doors
+  // meet the platform doors' openings
+  for(const d of doorMismatch(tt)){
+    const o0=d.tArr+DOOR.delay,o1=o0+DOOR.move,c0=d.tArr+d.dwell-DOOR.trainClose,c1=d.tArr+d.dwell-DOOR.platformClose+DOOR.move
+    console.log(`track ${d.track} ${d.kind} ${d.cars} cars: stops t=${d.tArr}, doors open ${o0}-${o1}, close ${c0}-${c1}, leaves t=${d.tArr+d.dwell}; ${d.opens}/${d.doors} doors at openings, worst ${d.worst.toFixed(2)} m`)
+  }
 }
 
 // cars.bin for the native shot at time t, without baking the scene (the models' order is
-// world/build.ts's: local, rapid, nex; each plain then cab)
+// world/trains.ts MODEL_NAMES)
 export function cars(t:number,out:string){
   const osm=JSON.parse(readFileSync(resolve(__dirname,'../../assets/data/osm.json'),'utf8'))
   const tt=timetable(lines(osm))
-  const models=(['local','rapid','nex'] as const).flatMap(kind=>[false,true].map(cab=>({kind,cab})))
+  const models=MODEL_NAMES.map(name=>({name}))
   writeFileSync(out,Buffer.from(carFloats(models as any,placeCars(tt,t)).buffer))
 }
 
@@ -69,7 +75,7 @@ export function cars(t:number,out:string){
 export function carseq(t0:number,n:number,out:string,fps=30){
   const osm=JSON.parse(readFileSync(resolve(__dirname,'../../assets/data/osm.json'),'utf8'))
   const tt=timetable(lines(osm))
-  const models=(['local','rapid','nex'] as const).flatMap(kind=>[false,true].map(cab=>({kind,cab})))
+  const models=MODEL_NAMES.map(name=>({name}))
   const parts:Float32Array[]=[]
   for(let k=0;k<n;k++){const f=carFloats(models as any,placeCars(tt,t0+k/fps));parts.push(new Float32Array([f.length/13]),f)}
   writeFileSync(out,Buffer.concat(parts.map(p=>Buffer.from(p.buffer))))

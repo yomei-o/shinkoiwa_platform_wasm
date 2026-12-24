@@ -63,6 +63,8 @@ struct Material {
   bool organic=false;
   bool thin=false;     // grass: thinned with distance
   bool indoor=false;   // lit by the room lights as well as the sky
+  bool shade=false;    // a car's inside: no direct sun (the car's body shades it; userData.shade)
+  bool shadowOnly=false;   // casts the sun's shadow (and counts for sky visibility) but is not drawn
   bool canopy=false;   // aerial photo: forest pixels get tree crowns (render.cpp canopyShade)
   bool cleared=false;  // walked and ploughed (platforms, forecourt): only patches of snow and slush
   float weatherAmt=1;  // how much per-pixel grime (userData.weather)
@@ -241,8 +243,9 @@ struct Camera {
   float nearZ=.045f,farZ=9000;   // the ranges beyond the valley, as blue silhouettes
 };
 
-// A placed car: a model and its transform (world = R * local + t; row-major 3x4).
-struct CarInst { int model; float m[12]; };
+// A placed car: a model and its transform (world = R * local + t; row-major 3x4). scenery: a
+// part of the station (a platform door's leaf): while it stands still its pixels count as scenery.
+struct CarInst { int model; float m[12]; bool scenery=false; };
 
 struct Frame {
   int w=0,h=0;

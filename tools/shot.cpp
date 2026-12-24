@@ -63,7 +63,7 @@ int main(int argc,char** argv) {
     auto c=readFile(getenv("CARS")?getenv("CARS"):dir+"/cars.bin");
     size_t n=c.size()/(13*4);
     const float* f=(const float*)c.data();
-    for(size_t i=0;i<n;i++){tp::CarInst ci;ci.model=(int)f[i*13];for(int k=0;k<12;k++)ci.m[k]=f[i*13+1+k];cars.push_back(ci);}
+    for(size_t i=0;i<n;i++){tp::CarInst ci;int k0=(int)f[i*13];ci.model=k0&4095;ci.scenery=k0>=4096;for(int k=0;k<12;k++)ci.m[k]=f[i*13+1+k];cars.push_back(ci);}
     printf("%zu cars\n",n);
   }
   tp::Camera cam;
@@ -83,7 +83,7 @@ int main(int argc,char** argv) {
   if(getenv("CARSEQ")){
     auto c=readFile(getenv("CARSEQ"));const float* f=(const float*)c.data();size_t nf=c.size()/4,o=0;
     while(o<nf){size_t n=(size_t)f[o++];std::vector<tp::CarInst> v(n);
-      for(size_t i=0;i<n;i++){v[i].model=(int)f[o+i*13];for(int k=0;k<12;k++)v[i].m[k]=f[o+i*13+1+k];}
+      for(size_t i=0;i<n;i++){int k0=(int)f[o+i*13];v[i].model=k0&4095;v[i].scenery=k0>=4096;for(int k=0;k<12;k++)v[i].m[k]=f[o+i*13+1+k];}
       o+=n*13;seq.push_back(std::move(v));}
     printf("%zu car frames\n",seq.size());
   }

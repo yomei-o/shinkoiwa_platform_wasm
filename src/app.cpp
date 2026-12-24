@@ -204,7 +204,8 @@ API void tp_region(float x0,float z0,float x1,float z1,float water) {
 API void tp_cars(const float* d,int n) {
   if(!app)return;
   app->cars.resize(n);
-  for(int i=0;i<n;i++){app->cars[i].model=(int)d[i*13];for(int k=0;k<12;k++)app->cars[i].m[k]=d[i*13+1+k];}
+  // the model's index, + 4096 for a part of the station (CarInst::scenery)
+  for(int i=0;i<n;i++){int k=(int)d[i*13];app->cars[i].model=k&4095;app->cars[i].scenery=k>=4096;for(int q=0;q<12;q++)app->cars[i].m[q]=d[i*13+1+q];}
 }
 API int tp_gi(const uint8_t* data,int size) { return app&&loadGI(data,size,app->scene.gi)?1:0; }
 API int tp_era_count() { return app?(int)app->scene.eras.size():0; }

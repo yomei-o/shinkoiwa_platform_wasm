@@ -106,6 +106,10 @@ async function main(){
   scene.add(sun,sun.target)
   scene.fog=new T.FogExp2(0xb8bcc4,.0006)
   scene.add(world)
+  // the station's closed door leaves that only cast the sun's shadow (userData.shadowOnly; the
+  // leaves seen are the placed ones below): on layer 1, which only the sun's shadow camera sees
+  sun.shadow.camera.layers.enable(1)
+  world.traverse(o=>{if(o instanceof T.Mesh&&(o.material as T.Material).userData?.shadowOnly)o.layers.set(1)})
   if(params.get('gi')!=='0'){
     try{const gi=parseGI(await bin(`../data/gi_${SKY}.bin`));console.log('gi materials',applyGI(world,gi,Number(params.get('gis')??.5)))}catch(e){console.warn('no gi',e)}
   }
@@ -157,12 +161,18 @@ async function main(){
   const proto=new Map<string,T.Group>();for(const mm of models)proto.set(mm.name,mm.group)
   const trainGroup=new T.Group();scene.add(trainGroup)
   let tTrain=Number(params.get('t')??0)   // the photo's moment: both platforms empty; T restarts it
+  // the cars and the door leaves: clones kept per model and reused frame to frame
+  const pool=new Map<string,T.Group[]>()
   const placeTrains=()=>{
-    trainGroup.clear()
+    const used=new Map<string,number>()
     for(const c of placeCars(timetable,tTrain)){
-      const g=proto.get(c.kind+(c.cab?'_cab':''))!.clone()
-      g.matrixAutoUpdate=false;g.matrix.copy(c.m);trainGroup.add(g)
+      let list=pool.get(c.name);if(!list){list=[];pool.set(c.name,list)}
+      const k=used.get(c.name)??0;used.set(c.name,k+1)
+      let g=list[k]
+      if(!g){g=proto.get(c.name)!.clone();g.matrixAutoUpdate=false;list.push(g);trainGroup.add(g)}
+      g.visible=true;g.matrix.copy(c.m);g.matrixWorldNeedsUpdate=true
     }
+    for(const [name,list] of pool)for(let k=used.get(name)??0;k<list.length;k++)list[k].visible=false
   }
   placeTrains()
 

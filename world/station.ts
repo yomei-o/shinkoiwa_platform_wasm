@@ -539,10 +539,70 @@ function rectVU(f:Frame,a:number,b:number,wb:number,wa:number):[number,number,nu
 }
 
 // ---- platform doors at the doors of a stopping train
+// The door leaves open and close with the trains (world/trains.ts placeCars): they are drawn as
+// placed models (platformLeafModels), one per leaf, at the slots of doorSlots. The station keeps
+// a copy of each leaf, closed, that only casts the sun's shadow and takes part in the GI bake
+// (userData.shadowOnly: the WASM renderer and the three.js viewer do not draw it), so the shadows
+// and the indirect light stay as they were with the doors shut.
+const OW=2.8                               // the opening (m)
+const LEAF_A=.7,LEAF_OPEN=1.4              // a leaf's middle from the opening's middle; how far it slides
+const SMART_OFF=.11                        // smart-door leaves run this far inside the fixed frames (toward the deck)
+const doorUs=(I:Island)=>{const mid=(I.berth[0]+I.berth[1])/2,n=I.cars,o:number[]=[]
+  for(let c=0;c<n;c++)for(const d of [-7.0,-2.35,2.35,7.0])o.push(mid+(c-(n-1)/2)*20.5+d);return o}
+// one leaf in its own frame (x across = +b, y up from the deck, z along = +a), centred on the leaf
+function leafGeo(kind:'panel'|'smart'){
+  const black=mat(0x161718,{rough:.6}),alu=mat(0xd2d5d4,{rough:.3,metal:.7}),frame=panelFrame()
+  const glass=(()=>{const m=mat(0xa8bcc0,{opacity:.28,rough:.05,metal:.4});m.side=T.DoubleSide;m.userData.clean=true;return m})()
+  const out:[T.Material,T.BufferGeometry][]=[]
+  const bx=(m:T.Material,w:number,h:number,d:number,z:number,y:number)=>{const g=new T.BoxGeometry(w,h,d);g.translate(0,y,z);out.push([m,g])}
+  if(kind==='panel'){
+    // a framed panel with a window (as the fixed panels), thin
+    const L=1.36,h0=.04,h1=1.24,thick=.04,hh=h1-h0,wa=L*.56,wh=hh*.5,wy=h0+hh*.6
+    bx(frame,thick,hh,(L-wa)/2,-(L+wa)/4,(h0+h1)/2);bx(frame,thick,hh,(L-wa)/2,(L+wa)/4,(h0+h1)/2)
+    bx(frame,thick,wy-wh/2-h0,wa,0,h0+(wy-wh/2-h0)/2);bx(frame,thick,h1-(wy+wh/2),wa,0,(wy+wh/2+h1)/2)
+    bx(black,thick+.004,.025,wa,0,wy+wh/2);bx(black,thick+.004,.025,wa,0,wy-wh/2)
+    bx(black,thick+.004,wh,.025,-wa/2,wy);bx(black,thick+.004,wh,.025,wa/2,wy)
+    bx(glass,.012,wh,wa,0,wy)
+    // the rubber edge at the -z end: where the two leaves meet (the one at -a is turned round)
+    // they close the gap between them, a dark seam
+    bx(black,.05,1.2,.02,-(L/2+.01),.64)
+  }else{
+    // smart doors: a light frame with three bars, no panel
+    for(const h of [.2,.62,1.04,1.28])bx(alu,.04,.04,1.34,0,h)
+    for(const e of [-.66,.66])bx(alu,.045,1.1,.045,e,.73)
+  }
+  return out
+}
+export type DoorSlot={track:number,u:number,leaf:'panel'|'smart',
+  at:(a:number)=>T.Matrix4}          // a leaf's transform with its middle a metres along from the opening's middle (turned round for a < 0)
+// every platform-door opening on tracks 1-4 (index 0-3), in the order of doorUs
+export function doorSlots(L:Lines):DoorSlot[]{
+  const [t1,t2,t3,t4]=L.tracks,out:DoorSlot[]=[]
+  const isl:{A:Path,B:Path,doors:'smart'|'panel',cars:number,berth:[number,number],tracks:[number,number]}[]=[
+    {A:t1,B:t2,doors:'smart',cars:10,berth:[LOCAL_U[0],LOCAL_U[1]],tracks:[0,1]},
+    {A:t3,B:t4,doors:'panel',cars:15,berth:[RAPID_U[0],RAPID_U[1]],tracks:[2,3]}]
+  for(const I of isl)for(const s of [-1,1])for(const u of doorUs(I as Island)){
+    const f=midFrame(I.A,I.B,u),b=s*(edgeB(f)-.42)+(I.doors==='smart'?-s*SMART_OFF:0)
+    const basis=new T.Matrix4().makeBasis(new T.Vector3(f.nx,0,f.nz),new T.Vector3(0,1,0),new T.Vector3(f.dx,0,f.dz))
+    const turn=new T.Matrix4().makeRotationY(Math.PI)
+    out.push({track:I.tracks[s<0?0:1],u,leaf:I.doors,at:(a:number)=>{const p=fp(f,a,b,PLAT),m=basis.clone().setPosition(p);return a<0?m.multiply(turn):m}})
+  }
+  return out
+}
+export const PD={OW,LEAF_A,LEAF_OPEN}
+// the leaves as models for the trains' list (world/trains.ts): pd_panel (rapid), pd_smart (local)
+export function platformLeafModels(){
+  return (['panel','smart'] as const).map(k=>{
+    const g=new T.Group()
+    for(const [m,geo] of leafGeo(k)){const mesh=new T.Mesh(geo,m);mesh.castShadow=true;mesh.receiveShadow=true;g.add(mesh)}
+    return {name:'pd_'+k,group:g}
+  })
+}
+const shadowOnly=new Map<T.Material,T.Material>()
+const shadowCopy=(m:T.Material)=>{let c=shadowOnly.get(m);if(!c){c=m.clone();c.userData={...m.userData,shadowOnly:true};c.name=(m.name||'')+'_shadow';shadowOnly.set(m,c)}return c}
 function platformDoors(I:Island,m:Mats,acc:Acc){
-  const mid=(I.berth[0]+I.berth[1])/2,n=I.cars,doors=[-7.0,-2.35,2.35,7.0],OW=2.8
-  const opens:number[]=[]
-  for(let c=0;c<n;c++)for(const d of doors)opens.push(mid+(c-(n-1)/2)*20.5+d)
+  const mid=(I.berth[0]+I.berth[1])/2,n=I.cars
+  const opens=doorUs(I)
   const cabs=new Map<number,T.Material>(),cabOf=(u:number)=>{const car=Math.max(1,Math.min(n,Math.round((u-mid)/20.5+(n-1)/2)+1));let c=cabs.get(car);if(!c){c=cabinetFace(car);cabs.set(car,c)}return c}
   const frame=panelFrame()
   // a framed panel with a window, a along the line from ua to ub, at line b, height h0..h1
@@ -557,20 +617,12 @@ function platformDoors(I:Island,m:Mats,acc:Acc){
   }
   for(const s of [-1,1]){
     const line=(f:Frame)=>s*(edgeB(f)-.42)
-    // the doors in each opening (closed: two leaves meeting in the middle)
+    // the doors in each opening, closed (two leaves meeting in the middle): shadow-only copies of
+    // the placed leaves (doorSlots, platformLeafModels)
+    const lg=leafGeo(I.doors)
     for(const u of opens){
-      const f=midFrame(I.A,I.B,u),b=line(f)
-      if(I.doors==='panel'){
-        // the two leaves, closed, thin; a dark seam where they meet
-        for(const a of [-.7,.7])panel(u+a-.68,u+a+.68,b,.04,1.24,.04)
-        put(acc,m.black,lbox(f,.05,1.2,.02,0,b,PLAT+.64))
-      }else{
-        // smart doors: light frames with three bars, no panels
-        for(const a of [-.7,.7]){
-          for(const h of [.2,.62,1.04,1.28])put(acc,m.alu,lbox(f,.04,.04,1.34,a,b,PLAT+h))
-          for(const e of [-.66,.66])put(acc,m.alu,lbox(f,.045,1.1,.045,a+e,b,PLAT+.73))
-        }
-      }
+      const f=midFrame(I.A,I.B,u),b=line(f)+(I.doors==='smart'?-s*SMART_OFF:0)
+      for(const a of [-LEAF_A,LEAF_A])for(const [mm,g] of lg){if(mm.transparent)continue;put(acc,shadowCopy(mm),placeIn(g.clone(),f,a,b,PLAT,a<0?Math.PI:0))}
     }
     // between the openings: cabinets (panel doors) or posts and fixed frames (smart doors)
     const edges=[I.u0+1.5,...opens.flatMap(u=>[u-OW/2,u+OW/2]),I.u1-1.5]

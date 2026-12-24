@@ -10,7 +10,7 @@ import { buildStation } from './station'
 import { buildTown } from './town'
 import { buildGreen } from './green'
 import { buildRoads, WIDTH } from './roads'
-import { carModel, timetable, placeCars, type CarModel } from './trains'
+import { buildModels, timetable, placeCars, type CarModel } from './trains'
 import { PHOTO_VIEW, D, GROUND, toTrack } from './frame'
 
 export type IO={
@@ -79,8 +79,7 @@ export async function loadWorld(io:IO,step:(s:string)=>void|Promise<void>=()=>{}
   world.add(buildRoads(osm,L,ground,(x,z)=>inRail(x,z,0)))
   await step('town')
   const tt=timetable(L)
-  const models:CarModel[]=[]
-  for(const k of ['local','rapid','nex'] as const)for(const cab of [false,true])models.push(carModel(k,cab))
+  const models:CarModel[]=buildModels()
   return {world,ground,lines:L,models,timetable:tt,walkways:[...walkways],obstacles:[...obstacles]}
 }
 
@@ -93,11 +92,13 @@ export function wasmLayout(){
   return {spawn:[p.x,p.z,Math.atan2(-dx,-dz),p.pitch],view:[D.x,D.z,p.y,p.fov],region:[-420,-380,420,380,-1e9]}
 }
 
-// The cars for the WASM renderer: model index (the order of `models`) and a row-major 3x4.
-export function carFloats(models:CarModel[],places:ReturnType<typeof placeCars>){
+// The cars for the WASM renderer: model index (the order of `models`, + 4096 for the station's
+// own parts: CarPlace.scenery) and a row-major 3x4.
+export function carFloats(models:{name:string}[],places:ReturnType<typeof placeCars>){
   const out=new Float32Array(places.length*13)
+  const idx=new Map(models.map((m,i)=>[m.name,i]))
   places.forEach((c,i)=>{
-    const k=models.findIndex(m=>m.kind===c.kind&&m.cab===c.cab),e=c.m.elements
+    const k=(idx.get(c.name)??-1)+(c.scenery?4096:0),e=c.m.elements
     out[i*13]=k
     for(let r=0;r<3;r++)for(let q=0;q<4;q++)out[i*13+1+r*4+q]=e[q*4+r]
   })

@@ -202,6 +202,8 @@ int addMaterial(Scene& s,const float f[10],const int maps[3],uint32_t flags,cons
   m.organic=jsonTrue(info,"organic");
   m.thin=m.organic&&m.finish=="grass";
   m.indoor=jsonTrue(info,"indoor");
+  m.shade=jsonTrue(info,"shade");
+  m.shadowOnly=jsonTrue(info,"shadowOnly");
   m.canopy=jsonTrue(info,"canopy");
   m.cleared=jsonTrue(info,"cleared");
   m.water=jsonTrue(info,"water");
@@ -765,6 +767,7 @@ void finishScene(Scene& s) {
           // (vertexAttrs) applies the angle with the normal as the car is placed
           if(cl.model>=0)ndl=1;
           dir=e.sunPower*diffuse*(ndl/3.14159265f);
+          if(mat.shade)dir=Vec3();
           if(mat.gain!=1){amb=amb*mat.gain;dir=dir*mat.gain;}
         }
         v.amb[0]=fix(amb.x);v.amb[1]=fix(amb.y);v.amb[2]=fix(amb.z);
