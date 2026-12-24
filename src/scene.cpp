@@ -579,6 +579,12 @@ void finishScene(Scene& s) {
   // The region of the view: shadows and sky visibility are measured here.
   Vec3 lo{s.region[0],-2,s.region[1]},hi{s.region[2],40,s.region[3]};
   Vec3 sunLo=lo,sunHi=hi+Vec3(0,30,0);
+  // The sun's map covers only the station round the spawn point (the whole region at 4096 texels
+  // gave 0.2 m texels and soft, smeared shadows of the platform doors and columns); the town
+  // beyond is far and hazy enough to go without cast shadows.
+  {float R=getenv("TP_SHADOWR")?(float)atof(getenv("TP_SHADOWR")):210.f;
+   sunLo.x=std::max(sunLo.x,s.spawn[0]-R);sunHi.x=std::min(sunHi.x,s.spawn[0]+R);
+   sunLo.z=std::max(sunLo.z,s.spawn[1]-R);sunHi.z=std::min(sunHi.z,s.spawn[1]+R);}
   Vec3 aoLo=lo,aoHi=hi+Vec3(0,60,0);
   int base=-1;
   for(int i=0;i<(int)s.eras.size();i++)if(s.isWorldEra(i)){base=i;break;}
