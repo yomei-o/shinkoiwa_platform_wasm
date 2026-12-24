@@ -1,6 +1,8 @@
 // The trains of Shin-Koiwa, as plain models (no operator marks or logos; generic destination text):
 //   local — a stainless EMU with a canary-yellow band (Sobu Line local, E231-like), 10 cars
 //   rapid — a stainless EMU with navy-blue and cream bands (Sobu rapid, E235-1000-like), 15 / 11 cars
+//   nex   — a white airport limited express with a black window band, red accents and a long
+//           nose (E259-like), 6 + 6 cars, passing track 4 without stopping; text '特急' only
 // (the 'maru' subway car of ochanomizu_kandagawa_wasm is kept in the code but not used here)
 // Each model is one car in its own frame: x across, y up (0 = rail top), z along (+z front).
 // trainCars(t) places every car on its line at time t (seconds; t = 0 is the photo's moment).
@@ -10,13 +12,13 @@ import { random, mat, canvasMat, paintPatina, FONT } from '../scene/kit'
 import type { Path } from './path'
 import type { Lines } from './osm'
 
-export type CarModel={name:string,kind:'rapid'|'local'|'maru',cab:boolean,len:number,group:T.Group}
+export type Kind='rapid'|'local'|'maru'|'nex'
+export type CarModel={name:string,kind:Kind,cab:boolean,len:number,group:T.Group}
 
 // ---- the car bodies (after hida_platform_wasm's train): a half cross-section swept along the car
 // (tumblehome sides, the roof curving into them), windows, doors and bands painted on a canvas
 // laid over the profile; the cab nose lofted as a curved surface; real-scale bogies, underfloor
 // equipment and roof kit as small parts.
-type Kind='rapid'|'local'|'maru'
 // Half profiles (x, y over the rail): the JR wide bodies (E231/E233: 2.95 m, the sides bulge out
 // above the floor) and the Marunouchi's narrower, straighter 2.8 m body with a lower roof.
 const PROF:Record<'jr'|'maru',[number,number][]>={
@@ -34,7 +36,7 @@ const BAND={rapid:'#1f3f8f',local:'#f5c81a'}
 const CREAM='#e6d7a6'
 const carLen=(k:Kind)=>k==='maru'?18:20
 // door centres (z, + = the front end)
-const doorsOf=(k:Kind,cab:boolean)=>k==='maru'?(cab?[-5.9,-.3,4.95]:[-5.9,0,5.9]):[-7.0,-2.35,2.35,7.0]
+const doorsOf=(k:Kind,cab:boolean)=>k==='nex'?[-8.75]:k==='maru'?(cab?[-5.9,-.3,4.95]:[-5.9,0,5.9]):[-7.0,-2.35,2.35,7.0]
 
 // The cab face: how far the front surface stands out past the body's end (m) at (x, y).
 function noseZ(kind:Kind,x:number,y:number){
@@ -45,6 +47,13 @@ function noseZ(kind:Kind,x:number,y:number){
     const plan=.85*(1-Math.sqrt(Math.max(0,1-q*q)))
     const t=Math.max(0,(y-2.9)/.64),top=.42*(1-Math.sqrt(Math.max(0,1-t*t)))
     return .62-plan-top-Math.max(0,y-1.4)*.07-Math.max(0,1.15-y)*.35
+  }
+  if(kind==='nex'){
+    // E259-like: a long nose (the coupler cover at y ~ 1.35 the farthest forward), the bonnet
+    // rising in a long slope to the windscreen and the roof; round in plan
+    const NL=NEX_NOSE,yt=1.35
+    const prof=y<yt?NL-(yt-y)*1.6:NL*(1-Math.pow(Math.min(1,(y-yt)/2.32),1.6))
+    return Math.max(0,prof)*Math.pow(Math.max(0,1-Math.pow(q,2.4)),.62)
   }
   // E231/E233: a near-flat face with rounded corners, raked back above the waist
   const plan=.3*(1-Math.sqrt(Math.max(0,1-Math.pow(q,6))))+.06*q*q
@@ -79,7 +88,13 @@ function sideMat(kind:Kind,cab:boolean){
     const roofY=ROOF_Y[fam(kind)]
     const doors=doorsOf(kind,cab),dw=maru?.64:.67
     const seat=maru?'rgba(150,40,50,.8)':kind==='rapid'?'rgba(50,80,140,.75)':'rgba(60,90,140,.75)'
-    if(maru){
+    if(kind==='nex'){
+      // glossy white paint (a touch of the sky's blue up top), light grey roof
+      const g=c.createLinearGradient(0,vy(3.2),0,vy(1.0));g.addColorStop(0,'#eef1f3');g.addColorStop(.45,'#f3f4f2');g.addColorStop(1,'#d9dbd9')
+      c.fillStyle=g;c.fillRect(0,0,W,H)
+      c.fillStyle='#9ea2a4';c.fillRect(0,0,W,vy(roofY))
+      for(let i=0;i<300;i++){c.fillStyle=`rgba(60,60,58,${.03+r()*.05})`;c.fillRect(r()*W,r()*vy(roofY),20+r()*200,2+r()*6)}
+    }else if(maru){
       // glossy red paint, a touch lighter up where the sky falls on it; light silver-grey roof
       const g=c.createLinearGradient(0,vy(3.15),0,vy(1.0));g.addColorStop(0,'#d72d24');g.addColorStop(.55,'#c9261e');g.addColorStop(1,'#b0201a')
       c.fillStyle=g;c.fillRect(0,0,W,H)
@@ -97,6 +112,35 @@ function sideMat(kind:Kind,cab:boolean){
     }
     c.fillStyle='rgba(30,30,30,.4)';c.fillRect(0,vy(roofY),W,2.5*sc)        // the gutter line
     const wy0=maru?2.88:2.86,wy1=maru?1.96:1.92
+    if(kind==='nex'){
+      // the black window band right along the car, the windows in it every 1.02 m (one a seat
+      // row), the thin red line over it, a grey line at the floor
+      c.fillStyle='#08090b';c.fillRect(0,vy(2.92),W,vy(1.88)-vy(2.92))
+      c.fillStyle='rgba(255,255,255,.07)';c.fillRect(0,vy(2.92),W,3*sc)
+      const zEndW=len/2-(cab?2.2:1.2)
+      for(let z=-len/2+1.9;z<zEndW;z+=1.02){if(Math.abs(z-doors[0])<1.05)continue
+        pane(c,ux(z),vy(2.78),ux(z+.86),vy(2.02),6*sc,sc,'rgba(120,40,45,.75)','#0c0e10')}
+      c.fillStyle='#b5141e';c.fillRect(0,vy(3.03),W,vy(2.96)-vy(3.03))
+      c.fillStyle='#8a8f93';c.fillRect(0,vy(1.2),W,vy(1.14)-vy(1.2))
+      // the plug door: white, a tall window, the black seal round it
+      for(const d of doors){const x0=ux(d-.46),x1=ux(d+.46),top=vy(2.98),bot=vy(1.02)
+        c.fillStyle='#eceeed';c.fillRect(x0,top,x1-x0,bot-top)
+        c.strokeStyle='rgba(15,15,15,.85)';c.lineWidth=2.6*sc;c.beginPath();c.roundRect(x0,top,x1-x0,bot-top,6*sc);c.stroke()
+        pane(c,ux(d-.2),vy(2.8),ux(d+.2),vy(1.75),6*sc,sc,'rgba(120,40,45,.7)','#0c0e10')
+        // the destination LED by the door: generic text only
+        const lx=ux(d+.8),ly=vy(2.8),lw=ux(d+1.45)-lx,lh=vy(2.62)-vy(2.8)
+        c.fillStyle='#050607';c.fillRect(lx,ly,lw,lh)
+        c.fillStyle='#ff9a2a';c.font=`700 ${lh*.78}px ${FONT}`;c.textAlign='center';c.textBaseline='middle';c.fillText('特急',lx+lw/2,ly+lh*.54)
+        c.textBaseline='alphabetic'}
+      if(cab){
+        // the cab: the crew door behind the nose, the red sweep over the shoulder toward the front
+        const cd=len/2-1.45,x0=ux(cd-.28),x1=ux(cd+.28)
+        c.strokeStyle='rgba(20,20,20,.75)';c.lineWidth=2.4*sc;c.strokeRect(x0,vy(3.0),x1-x0,vy(1.1)-vy(3.0))
+        c.fillStyle='#b5141e';c.beginPath()
+        c.moveTo(ux(len/2-7.5),vy(3.03));c.bezierCurveTo(ux(len/2-4.5),vy(3.03),ux(len/2-2.0),vy(3.2),ux(len/2),vy(3.4))
+        c.lineTo(ux(len/2),vy(2.96));c.bezierCurveTo(ux(len/2-2.5),vy(2.96),ux(len/2-5),vy(2.96),ux(len/2-7.5),vy(2.96));c.fill()
+      }
+    }else{
     // windows between the doors (two panes a bay, a pillar between), small ones at the ends
     const ends=[-len/2+(maru?1.75:.7),len/2-(cab?(maru?2.35:2.6):(maru?1.75:.7))]
     const edges=[ends[0],...doors.flatMap(d=>[d-dw-.32,d+dw+.32]),ends[1]]
@@ -114,7 +158,9 @@ function sideMat(kind:Kind,cab:boolean){
       c.lineWidth=2*sc;c.beginPath();c.moveTo((x0+x1)/2,top);c.lineTo((x0+x1)/2,bot);c.stroke()
       for(const s of [-1,1])pane(c,ux(d+s*dw*.5-.15),vy(maru?2.92:2.88),ux(d+s*dw*.5+.15),vy(maru?1.6:1.7),5*sc,sc,seat)
     }
-    if(maru){
+    }
+    if(kind==='nex'){}
+    else if(maru){
       // the white line under the roof with its fine sine wave
       const ya=vy(3.115),yb=vy(3.025)
       c.fillStyle='#f4f2ec';c.fillRect(0,ya,W,yb-ya)
@@ -176,8 +222,8 @@ function sideMat(kind:Kind,cab:boolean){
     // the floor line, brake dust low down, faint streaks
     c.fillStyle='rgba(25,25,25,.45)';c.fillRect(0,vy(1.02),W,3*sc)
     const d=c.createLinearGradient(0,vy(1.45),0,vy(.98));d.addColorStop(0,'rgba(70,58,48,0)');d.addColorStop(1,'rgba(70,58,48,.32)');c.fillStyle=d;c.fillRect(0,vy(1.45),W,vy(.98)-vy(1.45))
-    paintPatina(c,W,H,{streaks:.35,stains:.25,rust:.05,seed:71+kind.length})
-  },{rough:maru?.3:.2,metal:maru?.08:.5,clean:true})
+    paintPatina(c,W,H,{streaks:kind==='nex'?.12:.35,stains:kind==='nex'?.08:.25,rust:kind==='nex'?0:.05,seed:71+kind.length})
+  },{rough:maru?.3:kind==='nex'?.22:.2,metal:maru?.08:kind==='nex'?.05:.5,clean:true})
   m.map!.userData.maxTex=4096;m.map!.anisotropy=8
   return m
 }
@@ -187,7 +233,35 @@ function frontMat(kind:Kind){
   return canvasMat(1024,1024,(c,w,h)=>{
     const sc=w/512,hw=HW[fam(kind)]
     const X=(x:number)=>(x/(2*hw)+.5)*w,Y=(y:number)=>h-(y-.95)/2.75*h
-    if(kind==='maru'){
+    if(kind==='nex'){
+      // the long nose, unrolled: u runs round the nose from the left side (0) over the tip (.5)
+      // to the right side (1), so the side's black window band runs straight on round it
+      const U=(u:number)=>u*w
+      const g0=c.createLinearGradient(0,Y(3.6),0,Y(1));g0.addColorStop(0,'#eef1f3');g0.addColorStop(.5,'#f4f5f3');g0.addColorStop(1,'#dcdedc')
+      c.fillStyle=g0;c.fillRect(0,0,w,h)
+      c.fillStyle='#9ea2a4';c.fillRect(0,0,w,Y(3.22))
+      // red over the top of the nose, sweeping back into the thin red line along the side
+      c.fillStyle='#b5141e';c.beginPath();c.moveTo(0,Y(3.03));c.bezierCurveTo(U(.22),Y(3.03),U(.3),Y(3.5),U(.5),Y(3.62))
+      c.bezierCurveTo(U(.7),Y(3.5),U(.78),Y(3.03),w,Y(3.03));c.lineTo(w,Y(2.96));c.bezierCurveTo(U(.76),Y(2.96),U(.64),Y(3.1),U(.5),Y(3.12))
+      c.bezierCurveTo(U(.36),Y(3.1),U(.24),Y(2.96),0,Y(2.96));c.fill()
+      // the black band round the nose, rising into the windscreen's surround
+      c.fillStyle='#0c0e10';c.beginPath();c.moveTo(0,Y(2.92));c.bezierCurveTo(U(.25),Y(2.92),U(.32),Y(3.06),U(.5),Y(3.07))
+      c.bezierCurveTo(U(.68),Y(3.06),U(.75),Y(2.92),w,Y(2.92));c.lineTo(w,Y(1.88));c.bezierCurveTo(U(.75),Y(1.88),U(.66),Y(2.12),U(.5),Y(2.16))
+      c.bezierCurveTo(U(.34),Y(2.12),U(.25),Y(1.88),0,Y(1.88));c.fill()
+      // the windscreen in it
+      const gw=c.createLinearGradient(0,Y(3.0),0,Y(2.25));gw.addColorStop(0,'#62727c');gw.addColorStop(.4,'#2a3741');gw.addColorStop(1,'#151b20')
+      c.fillStyle=gw;c.beginPath();c.roundRect(U(.37),Y(2.99),U(.26),Y(2.28)-Y(2.99),[40*sc,40*sc,24*sc,24*sc]);c.fill()
+      c.fillStyle='rgba(230,238,245,.16)';c.beginPath();c.ellipse(U(.45),Y(2.85),70*sc,18*sc,-.1,0,7);c.fill()
+      // the lamps low on the bonnet: a slim head lamp and tail lamp each side of the coupler cover
+      for(const sg of [-1,1]){
+        c.fillStyle='#1a1c1e';c.beginPath();c.roundRect(U(.5+sg*.17)-36*sc,Y(1.66)-9*sc,72*sc,18*sc,8*sc);c.fill()
+        c.fillStyle='#fffbe8';c.beginPath();c.roundRect(U(.5+sg*.15)-18*sc,Y(1.66)-5*sc,36*sc,10*sc,4*sc);c.fill()
+        c.fillStyle='#6a1512';c.beginPath();c.roundRect(U(.5+sg*.205)-9*sc,Y(1.66)-4*sc,18*sc,8*sc,3*sc);c.fill()
+      }
+      c.fillStyle='rgba(0,0,0,.25)';c.fillRect(U(.47),Y(1.42),U(.06),2*sc)            // the coupler cover's seam
+      c.fillStyle='#8a8f93';c.fillRect(0,Y(1.2),w,Y(1.14)-Y(1.2))
+      const d=c.createLinearGradient(0,Y(1.4),0,Y(.95));d.addColorStop(0,'rgba(60,50,40,0)');d.addColorStop(1,'rgba(50,42,35,.3)');c.fillStyle=d;c.fillRect(0,Y(1.4),w,Y(.95)-Y(1.4))
+    }else if(kind==='maru'){
       const g0=c.createLinearGradient(0,Y(3.5),0,Y(1));g0.addColorStop(0,'#d42c23');g0.addColorStop(1,'#b3211b')
       c.fillStyle=g0;c.fillRect(0,0,w,h)
       c.fillStyle='#5a5754';c.fillRect(0,0,w,Y(3.5))
@@ -225,8 +299,8 @@ function frontMat(kind:Kind){
       for(const s of [-1,1]){c.fillStyle='#1d1f21';c.beginPath();c.roundRect(X(s*1.02)-34*sc,Y(1.47)-13*sc,68*sc,26*sc,6*sc);c.fill();c.fillStyle='#fff6dc';c.fillRect(X(s*1.02)-26*sc,Y(1.47)-7*sc,28*sc,14*sc);c.fillStyle='#6a1512';c.fillRect(X(s*1.02)+8*sc,Y(1.47)-6*sc,16*sc,12*sc)}
       const d=c.createLinearGradient(0,Y(1.4),0,Y(.95));d.addColorStop(0,'rgba(60,50,40,0)');d.addColorStop(1,'rgba(50,42,35,.4)');c.fillStyle=d;c.fillRect(0,Y(1.4),w,Y(.95)-Y(1.4))
     }
-    paintPatina(c,w,h,{streaks:.3,stains:.2,seed:81})
-  },{rough:kind==='maru'?.3:.32,metal:kind==='maru'?.08:.3,clean:true})
+    paintPatina(c,w,h,{streaks:kind==='nex'?.1:.3,stains:kind==='nex'?.06:.2,seed:81})
+  },{rough:kind==='maru'?.3:kind==='nex'?.22:.32,metal:kind==='maru'?.08:kind==='nex'?.05:.3,clean:true})
 }
 
 export function carModel(kind:Kind,cab:boolean):CarModel{
@@ -262,7 +336,7 @@ export function carModel(kind:Kind,cab:boolean):CarModel{
     const nz=4
     for(const sg of [1,-1])for(const [j0,j1,m] of [[0,jr,side],[jr,Pd.length-1,roofM]] as [number,number,T.Material][]){
       grid(nz+1,j1-j0+1,(i,j)=>{const p=Pd[j0+j],f=i/nz,z=f<=0?zEnd(p[0],p[1],-1):f>=1?zEnd(p[0],p[1],1):-hz+body*f
-        return [sg*p[0],p[1],z,z/len+.5,ps[j0+j]/L]},m,(p,n)=>n.x*p.x+n.y*(p.y-2.0))
+        return [sg*p[0],p[1],z,Math.min(1,z/len+.5),ps[j0+j]/L]},m,(p,n)=>n.x*p.x+n.y*(p.y-2.0))
     }
   }
   // the ends: the cab face as a curved surface (rows along the profile, columns across), or a
@@ -271,7 +345,18 @@ export function carModel(kind:Kind,cab:boolean):CarModel{
   const front=frontMat(kind)
   for(const e of [-1,1]){
     const isCab=cab&&e>0
-    if(isCab){
+    if(isCab&&kind==='nex'){
+      // the long nose: rows along the profile, columns round it, u by the arc length round each
+      // row (so the front canvas is the nose unrolled); x spaced by the sine so the round
+      // corners get more columns
+      const M=36,rows:[number,number,number][][]=[]
+      for(const [px,py] of Pd){const row:[number,number,number][]=[];for(let i=0;i<=M;i++){const x=-px*Math.cos(Math.PI*i/M);row.push([x,py,zEnd(x,py,1)])}rows.push(row)}
+      const us=rows.map(row=>{const c=[0];for(let i=1;i<row.length;i++)c.push(c[i-1]+Math.hypot(row[i][0]-row[i-1][0],row[i][2]-row[i-1][2]));return c.map(v=>v/c[c.length-1])})
+      grid(M+1,Pd.length,(i,j)=>{const p=rows[j][i];return [p[0],p[1],p[2],us[j][i],(p[1]-.95)/2.75]},front,(p,n)=>n.z*.3+n.x*Math.sign(p.x)*.7+n.y*.2)
+      // the skirt under the nose, following it; no coupler showing
+      const skirt=mat(0x55595c,{rough:.55,metal:.3})
+      grid(M+1,2,(i,j)=>{const x=-Pd[0][0]*.94*Math.cos(Math.PI*i/M),y=j?1.0:.42;return [x,y,hz+Math.max(.05,noseZ(kind,x,1.0)-.08-(1-j)*.25),0,0]},skirt,(p,n)=>n.z+n.x*Math.sign(p.x))
+    }else if(isCab){
       const M=22
       grid(M+1,Pd.length,(i,j)=>{const [px,py]=Pd[j],x=px*(-1+2*i/M);return [x,py,zEnd(x,py,1),x/(2*hw)+.5,(py-.95)/2.75]},front,(p,n)=>n.z)
       // under the face: close it down to the floor
@@ -313,7 +398,7 @@ export function carModel(kind:Kind,cab:boolean):CarModel{
       for(const z of [-4.6,4.6]){rbox(ac,0,top+.14,z,1.9,.28,2.6,.2);for(const s of [-1,1])cyl(grill,s*.45,top+.29,z,.32,.03,'y',16)}
     }
     for(const s of [-1,1])box(mat(0x6e7275,{rough:.5,metal:.6}),s*(P[5][0]-.02),roofY,0,.05,.05,body)
-    if(!maru&&!cab){
+    if(!maru&&!cab&&kind!=='nex'){
       const pm=mat(0x3c3f41,{rough:.5,metal:.6}),ins=mat(0xd6d2c8,{rough:.4})
       const z0=1.2
       for(const s of [-1,1])cyl(ins,s*.5,top+.12,z0,.08,.22,'y',8)
@@ -330,7 +415,8 @@ export function carModel(kind:Kind,cab:boolean):CarModel{
     box(black,0,.94,0,2.5,.1,body-6.4)
     const rr=random(kind.length*3+(cab?1:0))
     for(let z=-hz+4.6;z<hz-4.6;){const d=.8+rr()*1.8,x=(rr()<.5?-1:1)*(.55+rr()*.35);box(rr()<.5?grey:dark,x,.68,z+d/2,.7+rr()*.4,.45+rr()*.15,d);z+=d+.2+rr()*.6}
-    if(maru)box(mat(0x3c3e40,{rough:.6,metal:.3}),0,.9,0,P[0][0]*2-.04,.16,body-5.6)   // the low dark skirt between the bogies
+    if(maru)box(mat(0x3c3e40,{rough:.6,metal:.3}),0,.9,0,P[0][0]*2-.04,.16,body-5.6)
+    if(kind==='nex')for(const sg of [-1,1])box(mat(0x5d6164,{rough:.6,metal:.3}),sg*(P[0][0]-.06),.72,0,.04,.5,body-6.2)   // the side skirts between the bogies   // the low dark skirt between the bogies
   }
   // bogies: side frames, axle boxes with springs, wheels with a bright tread, the bolster;
   // collector shoes on the Marunouchi's (third rail)
@@ -353,12 +439,14 @@ export function carModel(kind:Kind,cab:boolean):CarModel{
   return {name:kind+(cab?'_cab':''),kind,cab,len,group:g}
 }
 
-export type Run={kind:'rapid'|'local'|'maru',path:Path,y:(s:number)=>number,cars:number,len:number,gap:number,
+export type Run={kind:Kind,path:Path,y:(s:number)=>number,cars:number,len:number,gap:number,
+  // two units coupled nose to nose (the N'EX's 6 + 6): cars from `split` on are `splitGap` m further back
+  split?:number,splitGap?:number,
   visible?:(s:number)=>boolean,   // cars deep in a tunnel are not drawn
   head:(t:number)=>number|null}   // arc length of the front at time t, or null (not in view)
 
 // Accelerate/brake profile: position along a run that stops at sStop for `dwell` seconds.
-function stopping(sIn:number,sStop:number,sOut:number,v:number,a:number,tArr:number,dwell:number){
+function stopping(sIn:number,sStop:number,sOut:number,v:number,a:number,tArr:number,dwell:number,vm=22){
   // tArr: time the train comes to rest at sStop
   const dBrake=v*v/(2*a),tBrake=v/a
   return (t:number)=>{
@@ -366,8 +454,8 @@ function stopping(sIn:number,sStop:number,sOut:number,v:number,a:number,tArr:num
     if(u< -tBrake){const s=sStop-dBrake+(u+tBrake)*v;return s<sIn?null:s}
     if(u<0){const q=u+tBrake;return sStop-dBrake+v*q-.5*a*q*q}
     if(u<dwell)return sStop
-    // pull away, accelerating to 22 m/s
-    const q=u-dwell,vm=22,tq=vm/a
+    // pull away, accelerating to vm
+    const q=u-dwell,tq=vm/a
     const s=q<tq?sStop+.5*a*q*q:sStop+.5*a*tq*tq+vm*(q-tq)
     return s>sOut?null:s
   }
@@ -393,7 +481,10 @@ export function timetable(L:Lines):{runs:Run[],period:number}{
   const add=(kind:'local'|'rapid',k:number,dir:1|-1,cars:number,tArr:number,dwell:number,bias=0)=>{
     const P=TR[k],pc=L.mids[k]
     const path=dir>0?P:west(P),sStop=stopFront(P,cars,pc,dir,bias)
-    runs.push({kind,path,y:y(path),cars,len:20,gap:.5,head:stopping(80,sStop,path.len-40,dir>0?16:16,.9,tArr,dwell)})
+    // the rapids come in at 90 km/h and pull away to 90 km/h, the locals at 58 / 80 km/h (the
+    // braking is the same, so the trains stand where they did at the start)
+    const v=kind==='rapid'?25:16,vm=kind==='rapid'?25:22
+    runs.push({kind,path,y:y(path),cars,len:20,gap:.5,head:stopping(80,sStop,path.len-40,v,.9,tArr,dwell,vm)})
   }
   // at t = 0: a rapid standing at track 4 (leaves at 22 s) and a local at track 2 (leaves at 12 s);
   // a rapid comes in at track 3 (stops at 40 s), a local at track 1 (62 s)
@@ -405,12 +496,31 @@ export function timetable(L:Lines):{runs:Run[],period:number}{
   for(const r of [...runs]){const h=r.head,cars=r.kind==='rapid'?11:r.cars
     const shift=r.kind==='rapid'?(r.path===TR[3]?1:-1)*(15-11)*20.5/2:0
     runs.push({...r,cars,head:(t:number)=>{const v=h(t-period/2);return v===null?null:v+shift}})}
+  // the airport limited express (N'EX-like, 6 + 6 cars) runs through track 4 without stopping,
+  // at about 120 km/h, between the rapid that leaves at 22 s and the next one (in at 102 s);
+  // it passes the start view about a minute after the page opens (bake/timetable.mjs checks it)
+  {
+    const P=TR[3],v=NEX_V,cars=12,splitGap=2*NEX_NOSE,total=cars*20.5+splitGap
+    const sMid=L.mids[3],t0=Number((globalThis as any).process?.env?.NEX_T??NEX_T)
+    runs.push({kind:'nex',path:P,y:y(P),cars,len:20,gap:.5,split:6,splitGap,
+      head:(t:number)=>{const s=sMid+v*(t-t0);return s<80||s-total>P.len+50?null:s}})
+  }
   return {runs,period}
+}
+
+// The N'EX-like train: its speed (m/s), when its front passes the rapid platform's middle (s,
+// timetable time), and its nose length (m, past the end of the body)
+export const NEX_V=33.3,NEX_T=56,NEX_NOSE=3.4
+// the arc lengths [rear, front] a run's train covers at time t (not wrapped), or null
+export function runSpan(r:Run,t:number):[number,number]|null{
+  const h=r.head(t);if(h===null)return null
+  const nose=r.kind==='nex'?NEX_NOSE:.4
+  return [h-r.cars*(r.len+r.gap)-(r.split?r.splitGap!:0)-nose,h+nose]
 }
 
 // Every car's transform at time t (wrapped into the timetable's period): model kind/cab,
 // and a matrix (column-major 4x4 as three.js).
-export type CarPlace={kind:'rapid'|'local'|'maru',cab:boolean,front:boolean,m:T.Matrix4}
+export type CarPlace={kind:Kind,cab:boolean,front:boolean,m:T.Matrix4}
 export function placeCars(tt:{runs:Run[],period:number},t:number):CarPlace[]{
   const out:CarPlace[]=[]
   for(const r of tt.runs){
@@ -420,7 +530,7 @@ export function placeCars(tt:{runs:Run[],period:number},t:number):CarPlace[]{
     const h=r.head(tt0)
     if(h===null)continue
     for(let i=0;i<r.cars;i++){
-      const sf=h-i*(r.len+r.gap)-1.6,sb=sf-r.len+3.2     // bogie centres
+      const sf=h-i*(r.len+r.gap)-(r.split&&i>=r.split?r.splitGap!:0)-1.6,sb=sf-r.len+3.2     // bogie centres
       if(sb<-50||sf>r.path.len+50)continue
       if(r.visible&&!r.visible((sf+sb)/2))continue
       const a=r.path.at(sf),b=r.path.at(sb)
@@ -431,8 +541,8 @@ export function placeCars(tt:{runs:Run[],period:number},t:number):CarPlace[]{
       const up=new T.Vector3().crossVectors(right,fwd)
       // car frame: x across (+x = right of travel? model's +x), y up, z forward
       const mm=new T.Matrix4().makeBasis(right.multiplyScalar(-1),up,fwd).setPosition(c)
-      const cabEnd=i===0||i===r.cars-1
-      const turn=i===r.cars-1      // the rear cab faces backward
+      const cabEnd=i===0||i===r.cars-1||(!!r.split&&(i===r.split-1||i===r.split))
+      const turn=i===r.cars-1||(!!r.split&&i===r.split-1)      // the rear cabs face backward
       if(turn)mm.multiply(new T.Matrix4().makeRotationY(Math.PI))
       out.push({kind:r.kind,cab:cabEnd,front:i===0,m:mm})
     }

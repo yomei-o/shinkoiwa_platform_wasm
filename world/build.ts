@@ -80,7 +80,7 @@ export async function loadWorld(io:IO,step:(s:string)=>void|Promise<void>=()=>{}
   await step('town')
   const tt=timetable(L)
   const models:CarModel[]=[]
-  for(const k of ['local','rapid'] as const)for(const cab of [false,true])models.push(carModel(k,cab))
+  for(const k of ['local','rapid','nex'] as const)for(const cab of [false,true])models.push(carModel(k,cab))
   return {world,ground,lines:L,models,timetable:tt,walkways:[...walkways],obstacles:[...obstacles]}
 }
 

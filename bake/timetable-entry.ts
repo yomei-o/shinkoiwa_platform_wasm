@@ -1,0 +1,49 @@
+// Check the timetable: on each track, no two trains overlap at any time of the period
+// (0.5 s steps), and print when the N'EX-like train is at the platform. node timetable.mjs
+// node timetable.mjs cars <t> <out>: the cars at time t, as bake.mjs writes cars.bin
+import { readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { lines } from '../world/osm'
+import { timetable, runSpan, placeCars } from '../world/trains'
+import { carFloats } from '../world/build'
+
+export function check(){
+  const osm=JSON.parse(readFileSync(resolve(__dirname,'../../assets/data/osm.json'),'utf8'))
+  const L=lines(osm),tt=timetable(L)
+  console.log('track lengths',L.tracks.map(p=>p.len.toFixed(0)).join(' '),'period',tt.period)
+  let bad=0,minGap=1e9
+  for(let t=0;t<tt.period;t+=.5){
+    // every train's span on its track, in the track's own (eastbound) arc length
+    const spans:{k:number,a:number,b:number,name:string}[]=[]
+    tt.runs.forEach((r,i)=>{
+      const k=L.tracks.indexOf(r.path),west=k<0,kk=west?L.tracks.findIndex(p=>Math.abs(p.len-r.path.len)<1e-3):k
+      for(const q of [t-tt.period,t,t+tt.period]){
+        const sp=runSpan(r,q);if(!sp)continue
+        let [a,b]=sp;if(west){[a,b]=[r.path.len-b,r.path.len-a]}
+        spans.push({k:kk,a,b,name:r.kind+'#'+i})
+      }
+    })
+    for(let i=0;i<spans.length;i++)for(let j=i+1;j<spans.length;j++){
+      const p=spans[i],q=spans[j];if(p.k!==q.k)continue
+      const gap=Math.max(p.a,q.a)-Math.min(p.b,q.b)
+      if(gap<0){bad++;if(bad<20)console.log(`overlap t=${t} track ${p.k+1}: ${p.name} [${p.a.toFixed(0)},${p.b.toFixed(0)}] ${q.name} [${q.a.toFixed(0)},${q.b.toFixed(0)}]`)}
+      else minGap=Math.min(minGap,gap)
+    }
+  }
+  console.log(bad?`${bad} overlaps`:'no overlaps','min gap on a track',minGap.toFixed(1),'m')
+  // when the nex is in view of the platform (its span over the rapid platform's middle)
+  tt.runs.forEach((r,i)=>{if(r.kind!=='nex')return
+    let a=NaN,b=NaN
+    for(let t=-60;t<tt.period;t+=.5){const sp=runSpan(r,t);if(sp&&sp[0]<L.mids[3]+160&&sp[1]>L.mids[3]-160){if(a!==a)a=t;b=t}}
+    console.log(`nex#${i}: over the rapid platform from t=${a} to ${b} (the page starts at t=-30)`)
+  })
+}
+
+// cars.bin for the native shot at time t, without baking the scene (the models' order is
+// world/build.ts's: local, rapid, nex; each plain then cab)
+export function cars(t:number,out:string){
+  const osm=JSON.parse(readFileSync(resolve(__dirname,'../../assets/data/osm.json'),'utf8'))
+  const tt=timetable(lines(osm))
+  const models=(['local','rapid','nex'] as const).flatMap(kind=>[false,true].map(cab=>({kind,cab})))
+  writeFileSync(out,Buffer.from(carFloats(models as any,placeCars(tt,t)).buffer))
+}
